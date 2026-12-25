@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Majhul: the nameless rider</title>
+<meta name="description" content="A ship comes at dusk to take a worm off this world. A prophet means to stop it. You ride.">
+<meta name="theme-color" content="#20150e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Majhul">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Majhul: the nameless rider">
+<meta property="og:description" content="A ship comes at dusk to take a worm off this world. A prophet means to stop it. You ride.">
+<meta property="og:url" content="https://majhul-coral.vercel.app/">
+<meta property="og:image" content="https://majhul-coral.vercel.app/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="app.webmanifest">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@500;700&family=Alegreya+Sans:wght@500;700&family=Aref+Ruqaa:wght@700&family=Vollkorn+SC:wght@600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.min.js","https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.core.js":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.core.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+</head>
+<body data-state="boot">
+<main id="stage"><canvas id="c" aria-label="The desert"></canvas><p id="load" role="status">Loading the desert</p></main>
+<div id="touch"></div>
+<div id="knob" aria-hidden="true"><i></i></div>
+<div id="b-hold" aria-hidden="true"></div>
+<div id="drum-l" class="drum" aria-hidden="true"></div><div id="drum-r" class="drum" aria-hidden="true"></div><div id="drum-c" class="drum" aria-hidden="true"></div>
+<div id="hud"><div id="aim"><p id="goal"></p><div id="mates" role="img"></div></div><div id="ropes" role="img" hidden></div><div id="thread" aria-hidden="true"><i></i></div></div>
+<p id="far" aria-hidden="true"></p>
+<svg id="mark" viewBox="-14 -14 28 28" aria-hidden="true"><path d="M0-11L11 0 0 11-11 0z"/><path d="M0-5L5 0 0 5-5 0z"/></svg>
+<div id="song" aria-live="polite"><div></div></div>
+<p id="line" role="status" aria-live="polite"></p>
+<button id="b-pause" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z"/></svg></button>
+<button id="b-shout" type="button"></button>
+<button id="skip" class="btn" type="button" hidden></button>
+<div id="fade"><p></p></div>
+<div id="panel" hidden></div>
+<div id="turn" hidden role="alert"><p class="name"></p><div><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M16 5h16a3 3 0 0 1 3 3v32a3 3 0 0 1-3 3H16a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM22 38h4"/></svg><h2></h2><p></p><button class="btn main" type="button" hidden></button><p class="best"></p></div></div>
+<script>
+  // if anything the game needs can't be fetched, say so instead of loading for ever
+  (() => { const p = document.getElementById("load"), say = () => { if (document.body.dataset.state === "boot") p.textContent = "The desert didn't load. Check your connection and reload the page."; };
+    addEventListener("error", e => { if (e.target === window || e.target.tagName === "SCRIPT") say(); }, true); addEventListener("unhandledrejection", say); setTimeout(say, 30000); })();
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
