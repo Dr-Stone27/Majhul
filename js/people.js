@@ -4,6 +4,7 @@
 import MOVES from "./moves.js";
 import DRIFT from "./drift.js";
 import * as THREE from "three";
+import { level, solid } from "./level.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -14,7 +15,7 @@ const euler = (x, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE
 const BONES = ["hip", "chest", "head", "thighL", "shinL", "footL", "thighR", "shinR", "footR", "upperL", "foreL", "handL", "upperR", "foreR", "handR"];
 
 const mats = new Map();
-export function mat(c, o = {}) { const k = c + JSON.stringify(o); if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: true, ...o })); return mats.get(k); }
+export function mat(c, o = {}) { const k = c + JSON.stringify(o); if (!mats.has(k)) mats.set(k, solid({ color: c, roughness: 0.95, flatShading: true, ...o })); return mats.get(k); }
 const soft = (c, o = {}) => mat(c, { flatShading: false, ...o });
 function mesh(g, m) { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o; }
 
@@ -27,6 +28,17 @@ const GRAIN = `uniform sampler2D grain;
   vec2 grainAt(vec2 q){return texture2D(grain,q).rg;}
   void grainBump(inout vec3 n,vec3 pos,float h,float k,float face){vec3 sx=dFdx(pos),sy=dFdy(pos),a=cross(sy,n),b=cross(n,sx);float d=dot(sx,a)*face;vec3 g=sign(d)*(dFdx(h)*a+dFdy(h)*b);n=normalize(abs(d)*n-k*g);}`;
 function wear(m, atlas) {
+  if (level.lite) { // one read of the weave, on the side that faces the most, and no bumps
+    m.onBeforeCompile = s => {
+      s.uniforms.grain = { value: weaveTex }; s.uniforms.faces = { value: atlas };
+      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt,vQ;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=uv;vec3 aw=abs(normal);vQ=(aw.y>max(aw.x,aw.z)?position.xz:vec2(position.x+position.z,position.y))*mix(7.,4.2,step(.65,uv.x));");
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D faces,grain;varying vec2 vAt,vQ;")
+        .replace("#include <color_fragment>", `diffuseColor.rgb*=vColor.rgb*vColor.rgb;
+          if(vAt.x<.52){vec4 fc=texture2D(faces,vec2(vAt.x*2.,vAt.y));if(fc.a<.42)discard;diffuseColor.rgb*=fc.rgb;}
+          else if(vAt.x<.75){float hide=step(.65,vAt.x);vec2 g=texture2D(grain,vQ).rg;diffuseColor.rgb*=mix(.76,.62,hide)+mix(g.r,g.g,hide)*mix(.48,.76,hide);}`);
+    };
+    return m;
+  }
   m.onBeforeCompile = s => {
     s.uniforms.grain = { value: weaveTex }; s.uniforms.faces = { value: atlas };
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;varying vec3 vRest,vRestN;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=uv;vRest=position;vRestN=normal;");
@@ -43,11 +55,11 @@ function wear(m, atlas) {
   return m;
 }
 export function loadPeople() {
-  return loading ||= Promise.all([new GLTFLoader().loadAsync(new URL("../assets/people.glb", import.meta.url).href), load("people.webp"), load("weave.webp")]).then(([g, atlas, grain]) => {
+  return loading ||= Promise.all([new GLTFLoader().loadAsync(new URL(level.lite ? "../assets/people_lite.glb" : "../assets/people.glb", import.meta.url).href), load("people.webp"), load("weave.webp")]).then(([g, atlas, grain]) => {
     atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4; weaveTex = grain; grain.wrapS = grain.wrapT = THREE.RepeatWrapping; grain.anisotropy = 4;
-    skin = wear(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas);
-    skin2 = wear(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas); skin2.color.setRGB(0.86, 0.83, 0.8); // the second of the crew, a shade darker
-    skin3 = wear(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas); skin3.color.setRGB(1.7, 1.12, 1.05); // raiders: their red has to show from far down the body
+    skin = wear(solid({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas);
+    skin2 = wear(solid({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas); skin2.color.setRGB(0.86, 0.83, 0.8); // the second of the crew, a shade darker
+    skin3 = wear(solid({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas); skin3.color.setRGB(1.7, 1.12, 1.05); // raiders: their red has to show from far down the body
     g.scene.traverse(o => {
       if (!o.isMesh) return;
       const J = {}; for (const [k, p] of Object.entries(o.userData.joints)) J[k] = v(...p);
@@ -64,7 +76,7 @@ export function loadPeople() {
 const clothMats = new Map();
 function clothMat() { if (!clothMats.has(0)) clothMats.set(0, (m => { m.onBeforeCompile = s => { s.uniforms.grain = { value: weaveTex };
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=uv;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;" + GRAIN).replace("#include <color_fragment>", "#include <color_fragment>\nfloat woven=grainAt(vAt*7.).r;diffuseColor.rgb*=.76+woven*.48;").replace("#include <normal_fragment_maps>", "grainBump(normal,-vViewPosition,woven,.0011,faceDirection);"); }; return m; })(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide }))); return clothMats.get(0); }
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;" + GRAIN).replace("#include <color_fragment>", "#include <color_fragment>\nfloat woven=grainAt(vAt*7.).r;diffuseColor.rgb*=.76+woven*.48;").replace("#include <normal_fragment_maps>", level.lite ? "" : "grainBump(normal,-vViewPosition,woven,.0011,faceDirection);"); }; return m; })(solid({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide }))); return clothMats.get(0); }
 const indexes = new Map();
 function sheetIndex(rows, cols) {
   const k = rows + "x" + cols;

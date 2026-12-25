@@ -2,7 +2,8 @@
 // Shapes are built by blender/props.py into assets/props.glb; materials and movement are here.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { height, GLSL_H, noiseTex } from "./world.js";
+import { height, GLSL_H, glslColour, noises } from "./world.js";
+import { level, solid, SHINE } from "./level.js";
 
 const geo = {}, tex = {};
 export async function loadProps() {
@@ -28,7 +29,7 @@ export async function loadProps() {
   for (let k = 0; k < 4; k++) { geo["rock" + k].boundingSphere.set(new THREE.Vector3(0, 0.4, 0), 2.2); geo["skirt" + k] = skirtGeo(geo["rock" + k]); }
 }
 
-const std = o => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, ...o });
+const std = o => solid({ vertexColors: true, roughness: 0.9, metalness: 0, ...o });
 function part(name, mat, cast = true) { const m = new THREE.Mesh(geo[name], mat); m.castShadow = m.receiveShadow = cast; return m; }
 let softTex;
 function soft() { // a round soft dot, for glows and dust
@@ -41,7 +42,7 @@ function soft() { // a round soft dot, for glows and dust
 // ---------------- thumper ----------------
 let thumpMat, ragMat;
 export function thumper() {
-  thumpMat ||= std({ roughness: 0.75 }); ragMat ||= new THREE.MeshStandardMaterial({ color: "#7a2f1f", roughness: 1, side: THREE.DoubleSide });
+  thumpMat ||= std({ roughness: 0.75 }); ragMat ||= solid({ color: "#7a2f1f", roughness: 1, side: THREE.DoubleSide });
   const g = new THREE.Group(), body = new THREE.Group(), shake = new THREE.Group(), striker = part("thumper_striker", thumpMat);
   shake.add(part("thumper_body", thumpMat), striker); body.add(shake); g.add(body);
   // a strip of cloth tied under the guide ring, so the wind shows
@@ -65,7 +66,7 @@ export function thumper() {
 }
 
 // ---------------- rocks ----------------
-const NOISE = () => ({ uNoise: { value: noiseTex } });
+const NOISE = noises;
 let rockMat, skirtMat;
 function makeRockMats() {
   if (rockMat) return;
@@ -77,7 +78,26 @@ function makeRockMats() {
         if(transformed.y<0.)transformed.y*=55./length(modelMatrix[1].xyz); // the root goes 55 m down, whatever the height
         vWP=(modelMatrix*vec4(transformed,1.)).xyz;
         vWN=normalize(mat3(modelMatrix)*(objectNormal/vec3(dot(modelMatrix[0].xyz,modelMatrix[0].xyz),dot(modelMatrix[1].xyz,modelMatrix[1].xyz),dot(modelMatrix[2].xyz,modelMatrix[2].xyz))));`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_H + `varying vec3 vWP;varying vec3 vWN;
+    if (level.lite) { // two sides of stone and its beds: nine reads instead of about 300
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + "varying vec3 vWP;varying vec3 vWN;uniform sampler2D uRock,uRockN;")
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          vec3 wp=vWP,wn=normalize(vWN);float dist=length(cameraPosition-wp),near=1.-smoothstep(60.,420.,dist),wall=1.-smoothstep(.45,.85,abs(wn.y));
+          vec2 w=pow(abs(wn.xz),vec2(4.));w/=w.x+w.y+.0001;float gx=wn.x<0.?-1.:1.,gz=wn.z<0.?-1.:1.,sh=vn(vec2(wp.y*.03,5.))*6.;
+          vec2 k=vec2(1./21.,2./21.),ua=vec2(-wp.z*gx+sh,wp.y)*k,ub=vec2(wp.x*gz+sh+13.,wp.y)*k;
+          vec3 t=texture2D(uRock,ua).rgb*w.x+texture2D(uRock,ub).rgb*w.y,na=texture2D(uRockN,ua).rgb*2.-1.,nb=texture2D(uRockN,ub).rgb*2.-1.;
+          vec4 q=vn4(vec2((wp.x*.6+wp.z*.8)*.34+(wp.x*.8-wp.z*.6)*.11,wp.y*.11)),big=vn4(vec2((wp.x*.83+wp.z*.56)*.42,wp.y*.05));
+          float yb=wp.y+big.b*5.;vec4 beds=vn4(vec2(yb*.23,31.)),thin=vn4(vec2(yb*.75,7.));
+          diffuseColor.rgb*=mix(vec3(1.),t*t*4.,.75);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.3,.6,.1)))*vec3(1.12,.98,.85),.18);
+          diffuseColor.rgb*=mix(vec3(1.),vec3(1.2,1.16,1.06),smoothstep(.55,.72,beds.r)*.8)*mix(vec3(1.),vec3(.78,.7,.66),smoothstep(.56,.7,beds.g)*.6);
+          diffuseColor.rgb*=(.8+.3*smoothstep(.36,.6,thin.r))*(.84+.24*smoothstep(.38,.6,q.r)*wall)*(.86+.24*abs(big.r*2.-1.));
+          wn+=(vec3(0.,na.y,-gx*na.x)*w.x+vec3(gz*nb.x,nb.y,0.)*w.y)*.95*(.4+.6*near)*wall+vec3(q.g-.5,(thin.g-.5)*.7,q.b-.5)*.7*wall;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.55,.33,.16),smoothstep(.45,.85,wn.y)*.25);wn=normalize(wn);`)
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*vec3(.16,.11,.07)*(1.-max(0.,wn.y));")
+        .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);").replace("#include <opaque_fragment>", SHINE);
+      return;
+    }
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + `varying vec3 vWP;varying vec3 vWN;
       // flutes run up the face (they depend mostly on x,z); beds lie flat (they depend on height)
       float flu(vec3 p){vec2 q=p.xz+vec2(vn(vec2(p.y*.11,3.)),vn(vec2(p.y*.11,9.)))*1.7;
         float a=vn(vec2(q.x*.83+q.y*.56,q.y*.83-q.x*.56)*.42),b=vn(vec2(q.x*.34-q.y*.94,q.x*.94+q.y*.34)*1.35);
@@ -141,11 +161,11 @@ function makeRockMats() {
       .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
   };
   // the sand banked against the foot: it follows the real dunes, with the same colours and ripples as the ground
-  skirtMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+  skirtMat = solid({ roughness: 1, metalness: 0 });
   skirtMat.onBeforeCompile = s => {
     const C = h => ({ value: new THREE.Color(h) });
     Object.assign(s.uniforms, NOISE(), { cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c") });
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + "attribute float aT,aFoot;varying vec3 vWP;varying vec2 vB;")
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + "attribute float aT,aFoot;varying vec3 vWP;varying vec2 vB;varying vec3 vK;")
       .replace("#include <begin_vertex>", `
         float R=length(modelMatrix[0].xyz);
         vec2 dir=normalize((mat3(modelMatrix)*vec3(position.x,0.,position.z)).xz);
@@ -156,10 +176,14 @@ function makeRockMats() {
         float q=1.-aT;
         float y=H(wxz)+top*q*q*q+.06-.7*smoothstep(.8,1.,aT);
         vB=dir*(-3.*top*q*q/(wide));
-        vWP=vec3(wxz.x,y,wxz.y);
+        vWP=vec3(wxz.x,y,wxz.y);${level.lite ? "float h0=H(wxz);vB-=vec2(h0-H(wxz+vec2(.6,0.)),h0-H(wxz+vec2(0.,.6)))/.6;vK=vec3(vn(wxz/47.)*.7+vn(wxz/9.)*.3,vn(wxz/6.5)*9.+vn(wxz/19.)*14.,mix(.28,1.15,smoothstep(.22,.68,vn(wxz/17.+3.)*.65+vn(wxz/5.3+8.)*.35)));" : "vK=vec3(0.);"}
         vec3 transformed=(inverse(modelMatrix)*vec4(vWP,1.)).xyz;`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_H + "varying vec3 vWP;varying vec2 vB;uniform vec3 cA,cB,cLee;")
-      .replace("#include <color_fragment>", `
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + (level.lite ? glslColour() : GLSL_H) + "varying vec3 vWP,vK;varying vec2 vB;uniform vec3 cA,cB,cLee;")
+      .replace("#include <color_fragment>", level.lite ? `
+        vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);vec3 wn=normalize(vec3(-vB.x,1.,-vB.y));
+        float lee=smoothstep(.02,.28,dot(wn.xz,W1)),near=1.-smoothstep(18.,120.,dist),ph=dot(wp,W1)*9.2+vn(wp/1.9)*3.4+vK.y,fph=fwidth(ph),rip=exp(-fph*fph*.55)*vK.z*near*(1.-lee);
+        vec3 col=mix(mix(cA,cB,vK.x),cLee,lee*.55)*(1.+cos(ph)*rip*.07);wn.xz+=W1*sin(ph)*rip*.1;wn=normalize(wn);
+        diffuseColor.rgb=col;` : `
         vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);
         float e=max(.12,dist*.0018);float h0=H(wp);
         vec2 gr=vec2(H(wp+vec2(e,0.))-h0,H(wp+vec2(0.,e))-h0)/e+vB;
@@ -172,7 +196,7 @@ function makeRockMats() {
         col=mix(col,cLee,lee*.55);col*=1.+cos(ph)*rip*.07*near*(1.-lee);
         wn.xz+=W1*sin(ph)*rip*.1*near*(1.-lee);wn=normalize(wn);
         diffuseColor.rgb=col;`)
-      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
+      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);").replace("#include <opaque_fragment>", level.lite ? SHINE : "#include <opaque_fragment>");
   };
 }
 function skirtGeo(rock) {
@@ -325,7 +349,7 @@ let cableMat;
 // World coordinates: add the mesh to the scene and leave its transform alone. Call set() every frame.
 export function cable(a, b, { r = 0.45, sag = 0.03 } = {}) {
   cableMat ||= (() => {
-    const m = new THREE.MeshStandardMaterial({ color: "#54432f", roughness: 0.7, metalness: 0.25 });
+    const m = solid({ color: "#54432f", roughness: 0.7, metalness: 0.25 });
     m.onBeforeCompile = s => { // three strands, wound
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aw;varying vec2 vW;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvW=aw;");
       s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vW;")

@@ -9,13 +9,13 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const bell = x => Math.exp(-x * x);
 
 // lateral offsets of the ribbon's points, metres, + along frame().b
-const half = [1, 2, 3, 3.8, 4.5, 5.2, 6, 7, 8, 9, 10, 11, 12.2, 13.5, 15, 17, 19.5, 23];
-const LAT = [...half.map(v => -v).reverse(), 0, ...half];
-const AHEAD = 32, STEP = 2.5;       // the bow swell reaches this far past the mouth
+const FULL = [1, 2, 3, 3.8, 4.5, 5.2, 6, 7, 8, 9, 10, 11, 12.2, 13.5, 15, 17, 19.5, 23], LITE = [2, 3.6, 4.8, 6.2, 7.6, 9.2, 11, 13.5, 17, 23];
+const AHEAD = 32;       // the bow swell reaches this far past the mouth
 const TLAT = [-19, -13, -10, -8, -6.5, -5, -3.5, -1.8, 0, 1.8, 3.5, 5, 6.5, 8, 10, 13, 19];
 const TN = 160, TSTEP = 3, TLIFE = 390; // the track settles over this many metres
 
-export function buildSwell(height, few) {
+export function buildSwell(height, few, lite) {
+  const half = lite ? LITE : FULL, LAT = [...half.map(v => -v).reverse(), 0, ...half], STEP = lite ? 4 : 2.5;
   const RES = few ? 256 : 512;
   const target = () => new THREE.WebGLRenderTarget(RES, RES, { type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter });
   const win = [{ rt: target(), size: 288, c: new THREE.Vector2() }, { rt: target(), size: 1024, c: new THREE.Vector2() }];

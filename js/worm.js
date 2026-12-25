@@ -3,7 +3,8 @@
 // dunes' own sand. There is no plate: `open` lifts the hide's own lip at the hooked ring.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { GLSL_H, GLSL_SWELL, noiseTex, height, rng } from "./world.js";
+import { GLSL_H, GLSL_SWELL, noises, glslColour, height, rng } from "./world.js";
+import { level, solid, SHINE } from "./level.js";
 
 const HOOK = 20, NF = 361, LIFT = 0.8, TILE = 44 / 6, TAU = Math.PI * 2;
 const url = n => new URL("../assets/" + n, import.meta.url).href;
@@ -15,8 +16,8 @@ const slide = s => ss(2, HOOK, s) * (1 - ss(HOOK + 2, HOOK + 30, s));
 let cache = null, pending = null;
 function load() {
   return pending ||= (async () => {
-    const tl = new THREE.TextureLoader(), tex = n => tl.loadAsync(url(n)).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; });
-    const [gltf, nmap, dmap] = await Promise.all([new GLTFLoader().loadAsync(url("worm.glb")), tex("worm_n.jpg"), tex("worm_d.jpg")]);
+    const tl = new THREE.TextureLoader(), tex = n => tl.loadAsync(url(n)).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = level.lite ? 2 : 8; return t; });
+    const [gltf, nmap, dmap] = await Promise.all([new GLTFLoader().loadAsync(url(level.lite ? "worm_lite.glb" : "worm.glb")), tex("worm_n.jpg"), tex("worm_d.jpg")]);
     const geo = {}; gltf.scene.traverse(o => { if (o.isMesh) geo[o.name] = o.geometry; });
     const plain = (g, k) => { for (const n of ["position", "normal"]) { const a = g.attributes[n], out = new Float32Array(a.count * 3), m = n === "position" ? k : 1; for (let i = 0; i < a.count; i++) out.set([a.getX(i) * m, a.getY(i) * m, a.getZ(i) * m], i * 3); g.setAttribute(n, new THREE.BufferAttribute(out, 3)); } g.computeBoundingSphere(); return g; };
     plain(geo.lips, 20); plain(geo.tooth, 2);
@@ -59,6 +60,7 @@ function grain() {
 const BEND = `
 attribute vec4 _data;
 uniform highp sampler2D uFrames; uniform float uOpen, uShift, uLen, uLenK, uRk;
+vec3 gRound;
 void bend(out vec3 pos, out vec3 nor, out vec2 hide, out float gap){
   float s0=position.x*200., th=position.y*4., r=position.z*10.*uRk;
   float sm=s0*uLenK, S=sm+uShift*smoothstep(2.,${HOOK}.,sm)*(1.-smoothstep(${HOOK + 2}.,${HOOK + 30}.,sm));
@@ -72,7 +74,7 @@ void bend(out vec3 pos, out vec3 nor, out vec2 hide, out float gap){
   vec3 u=normalize(mix(texelFetch(uFrames,ivec2(i,1),0).xyz,texelFetch(uFrames,ivec2(i+1,1),0).xyz,k));
   vec3 b=normalize(mix(texelFetch(uFrames,ivec2(i,2),0).xyz,texelFetch(uFrames,ivec2(i+1,2),0).xyz,k));
   vec3 fw=cross(b,u), out_=u*ct+b*st, round_=b*ct-u*st;
-  pos=p+out_*r;
+  gRound=round_; pos=p+out_*r;
   nor=normalize(out_*n.z+round_*n.y-fw*n.x);
   hide=vec2(th/6.2831853*6., s0/${TILE.toFixed(5)});
 }`;
@@ -173,7 +175,69 @@ const HEAD_COLOR = `
   diffuseColor.rgb=col;
 `;
 
+// ---------------------------------------------------------------- the light picture's hide
+// The same steps as COLOR with the costly part, where the dunes are and which way they slope, worked out at the corners of the
+// mesh. Five reads for a pixel instead of about 170.
+const LIGHT_OUT = `
+varying vec3 vNw,vTw;varying vec2 vDn;varying vec4 vUp;uniform float uBury;
+void ground(vec3 p){vec2 q=p.xz;float h=H(q);vec4 s=swellAt(q),sx=swellAt(q+vec2(1.1,0.)),sz=swellAt(q+vec2(0.,1.1));vec2 g=(vec2(sx.r-sx.b,sz.r-sz.b)-s.r+s.b)/1.1;
+ vDn=vec2(h-H(q+vec2(.6,0.)),h-H(q+vec2(0.,.6)))/.6-g/(1.+.6*length(g));vUp=vec4(p.y-h-s.r+s.b-uBury,vn(q/47.)*.7+vn(q/9.)*.3,vn(q/11.)*10.,vn(q/5.)*13.);}
+`;
+const LIGHT_FRAG = `
+uniform sampler2D uHideN, uHideD; uniform vec3 cA, cB, cLee, cHide, cTop, cCrack;
+varying vec3 vWP; varying vec2 vHide; varying vec4 vData; varying float vGap; varying vec3 vNw,vTw; varying vec2 vDn; varying vec4 vUp;
+float sandW, fleshW, glowW; vec3 wnOut;
+`;
+const LIGHT_COLOR = head => `
+  vec2 wp=vWP.xz; float dist=length(cameraPosition-vWP), farK=smoothstep(25.,110.,dist), side=gl_FrontFacing?1.:-1.;
+  vec4 hd=texture2D(uHideD,vHide), big=texture2D(uHideD,vHide*vec2(.3333333,.29)+vec2(.37,.61)); vec3 nt=texture2D(uHideN,vHide).xyz*2.-1.;
+  float step1=${head ? "0." : "clamp(max(vData.y,vData.z*1.2),0.,1.)"}; hd=mix(hd,vec4(.5,.8,.55,hd.a),step1*.75); big=mix(big,vec4(.5,.85,.55,big.a),step1*.75); nt=normalize(mix(nt,vec3(0.,0.,1.),step1*.7)); // the front edge of a ring: too few corners to carry the pattern, which would smear
+  float ao=hd.g*mix(1.,big.g,.6); vec3 Ng=normalize(vNw)*side, Tn=normalize(vTw), hideN=normalize((Tn*nt.x+cross(Ng,Tn)*nt.y)*1.6+Ng*nt.z);
+  float tone=clamp(((hd.b-.5)*1.5+(big.b-.5)*1.1*(1.-.7*farK)+(vData.w-.5)*.25*(1.-farK))+.5-.1*farK,0.,1.), face=smoothstep(.25,.75,hd.r);
+  vec3 col=mix(cHide,cTop,clamp(face*.55+(tone-.5)*1.3,0.,1.))*(.78+.5*tone); col=mix(cCrack,col,smoothstep(.12,.8,ao));
+  float up=clamp(hideN.y,0.,1.), upG=clamp(Ng.y,0.,1.);
+  vec4 na=vn4(wp/3.1), nb=vn4(wp/.62+17.); float p1=na.r, p2=nb.r, p3=nb.g; vec3 dustCol=mix(cA,cB,vUp.y);
+  col=mix(col,dustCol*.82,(1.-.45*farK)*smoothstep(.35,1.,up)*clamp(.05+.55*p1+.25*p3-.15*face,0.,.6));
+  float lie=smoothstep(.78,1.04, vData.z*smoothstep(.45,.7,p1)*.45+upG*.62+(1.-hd.r)*.34+(1.-ao)*.12+(p1-.5)*.75+(p2-.5)*.35+(p3-.5)*.14)*smoothstep(.45,.75,upG)${head ? "" : "*(1.-smoothstep(.0,.25,vData.x))"};
+  float edge=vUp.x+(p1-.5)*1.0+(p2-.5)*.55+(p3-.5)*.18+(hd.r-.45)*.55-(1.-upG)*.1-step1*.45, bury=1.-smoothstep(.25,1.05,edge);
+  col=mix(col,dustCol*.9,(1.-smoothstep(.5,2.1,edge))*smoothstep(.3,.9,upG)*.55);
+  sandW=clamp(max(bury,lie),0.,1.);
+  vec3 sandN=normalize(mix(Ng,normalize(vec3(vDn.x,1.,vDn.y)),clamp(bury*1.3,0.,1.)));
+  float lee=smoothstep(.02,.28,dot(sandN.xz,W1)), near=1.-smoothstep(18.,90.,dist), fine=(1.-smoothstep(6.,50.,dist))*(1.-lee), ph=dot(wp,W1)*5.4+na.g*4.+vUp.z, cf=sin(dot(wp,W1)*19.+na.b*5.+vUp.w)*fine;
+  vec3 sc=mix(dustCol,cLee,lee*.55)*(1.+(cos(ph)*.07*near*(1.-lee)+cf*.045)*(.5-.42*bury));
+  sandN.xz+=W1*(sin(ph)*.13*near*(1.-lee)+cf*.46)*(.4-.34*bury)+(nb.ba-.5)*.3*near*bury; sandN=normalize(sandN);
+` + (head ? `
+  float raw=vData.x; vec3 gum=mix(mix(vec3(.13,.042,.028),vec3(.24,.085,.055),hd.b),vec3(.016,.004,.003),smoothstep(.0,.25,vData.z));
+  col=mix(col*(1.-.6*vData.y),gum*(.45+.75*ao)*(1.-.5*vData.y),smoothstep(.05,.75,raw));
+  fleshW=smoothstep(.2,.8,raw); sandW*=1.-smoothstep(.1,.6,raw)*(1.-bury); glowW=vData.z;
+  col=mix(col,sc,sandW); wnOut=normalize(mix(hideN,sandN,sandW));` : `
+  fleshW=smoothstep(.25,.75,vData.y)*smoothstep(.02,.14,vGap); // only where a lip is lifted: with fewer corners, a dark underside would show as specks along every ring
+  col*=(1.-.4*smoothstep(.5,1.,vData.y)*(1.-fleshW))*(1.-.38*vData.z*(1.-sandW)*(1.-.6*farK))*(1.-.22*smoothstep(.1,.7,vData.x)*(1.-sandW));
+  sandW*=1.-fleshW; col=mix(col,mix(vec3(.022,.006,.004),vec3(.16,.035,.022),smoothstep(.3,.8,hd.b)),fleshW);
+  col=mix(col,sc,sandW); wnOut=normalize(mix(mix(hideN,Ng,fleshW*.7),sandN,sandW));`) + `
+  diffuseColor.rgb=col;`;
+function lightHide(uniforms, head) {
+  const m = solid({ side: THREE.DoubleSide, shadowSide: THREE.BackSide });
+  m.onBeforeCompile = s => {
+    Object.assign(s.uniforms, uniforms);
+    const decl = "#include <common>\nvarying vec3 vWP;varying vec2 vHide;varying vec4 vData;varying float vGap;\n" + GLSL_H + GLSL_SWELL + LIGHT_OUT;
+    s.vertexShader = head
+      ? "#define USE_UV\n" + s.vertexShader.replace("#include <common>", decl + "attribute vec4 _data;")
+        .replace("#include <begin_vertex>", `#include <begin_vertex>\nvWP=(modelMatrix*vec4(position,1.)).xyz;vHide=uv/${TILE.toFixed(5)};vData=_data;vGap=0.;vNw=normalize(mat3(modelMatrix)*normal);vTw=mat3(modelMatrix)*vec3(-position.z,0.,position.x)+vec3(.0001,0.,0.);ground(vWP);`)
+      : s.vertexShader.replace("#include <common>", decl + BEND)
+        .replace("#include <beginnormal_vertex>", "vec3 bP,bN;bend(bP,bN,vHide,vGap);vec3 objectNormal=bN;")
+        .replace("#include <begin_vertex>", "vec3 transformed=bP;vWP=bP;vData=_data;vNw=bN;vTw=gRound;ground(bP);");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + LIGHT_FRAG)
+      .replace("#include <color_fragment>", LIGHT_COLOR(head))
+      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wnOut,0.)).xyz);").replace("#include <opaque_fragment>", SHINE)
+      .replace("#include <emissivemap_fragment>", head ? "totalEmissiveRadiance+=vec3(1.,.24,.05)*(glowW*glowW*.42+fleshW*.03)*(1.-sandW);" : "");
+  };
+  m.customProgramCacheKey = () => head ? "light-head" : "light-body";
+  return m;
+}
+
 function material(uniforms, head) {
+  if (level.lite) return lightHide(uniforms, head);
   const m = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, uniforms);
@@ -217,7 +281,7 @@ export class Worm {
     const u = this.uniforms = {
       ...this.swell,
       uFrames: { value: this.frames }, uOpen: { value: 0 }, uShift: { value: 0 }, uLen: { value: this.length }, uLenK: { value: this.length / 180 }, uRk: { value: k },
-      uHideN: { value: nmap }, uHideD: { value: dmap }, uNoise: { value: noiseTex }, uBury: { value: 0 },
+      uHideN: { value: nmap }, uHideD: { value: dmap }, ...noises(), uBury: { value: 0 },
       cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#55432f"), cTop: C("#8e7052"), cCrack: C("#30241a")
     };
     // raise burial.value (metres) if the land heaps sand up round the worm
@@ -229,8 +293,8 @@ export class Worm {
 
     const lips = new THREE.Mesh(geo.lips, material(u, true)); lips.scale.setScalar(k); lips.castShadow = lips.receiveShadow = true; this.mouth.add(lips);
     // rows of needle teeth: [radius, forward, how many, length, tilt forward]
-    const rows = [[6.0, 1.3, 58, 2.5, 0.75], [5.5, 1.0, 66, 1.9, 0.38], [5.3, 0.35, 62, 1.7, 0.12], [5.0, -1.1, 54, 1.6, -0.05], [4.45, -2.7, 46, 1.45, -0.12], [3.8, -4.5, 38, 1.25, -0.2], [3.05, -6.5, 30, 1.0, -0.25]];
-    const tm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32 });
+    const rows = level.lite ? [[6.0, 1.3, 40, 2.6, 0.75], [5.5, 1.0, 44, 2.0, 0.38], [5.0, -0.6, 38, 1.8, 0], [4.2, -3.2, 26, 1.5, -0.15]] : [[6.0, 1.3, 58, 2.5, 0.75], [5.5, 1.0, 66, 1.9, 0.38], [5.3, 0.35, 62, 1.7, 0.12], [5.0, -1.1, 54, 1.6, -0.05], [4.45, -2.7, 46, 1.45, -0.12], [3.8, -4.5, 38, 1.25, -0.2], [3.05, -6.5, 30, 1.0, -0.25]];
+    const tm = solid({ vertexColors: true, roughness: 0.32 });
     const teeth = new THREE.InstancedMesh(geo.tooth, tm, rows.reduce((a, r) => a + r[2], 0));
     const M = new THREE.Matrix4(), x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3(), at = new THREE.Vector3(), c = new THREE.Color(); let i = 0;
     rows.forEach(([r, fwd, n, len, tilt], q) => { for (let j = 0; j < n; j++) {
@@ -240,10 +304,10 @@ export class Worm {
       M.makeBasis(x, y, z).scale(at.clone().set(l * (0.75 + rng() * 0.4), l, l * 0.9)).setPosition(at);
       teeth.setMatrixAt(i, M); teeth.setColorAt(i++, c.setScalar(Math.max(0.1, 1 - q * 0.14) * (0.8 + rng() * 0.25)).multiply(new THREE.Color(1, 1 - q * 0.04, 1 - q * 0.08)));
     } });
-    teeth.scale.setScalar(k); teeth.castShadow = true; this.mouth.add(teeth);
-    if (!ember) { ember = new THREE.PointLight("#ff6a20", 16, 8 * k, 1.6); this.group.parent.add(ember); }
+    teeth.scale.setScalar(k); teeth.castShadow = !level.lite; this.mouth.add(teeth);
+    if (!ember && !level.lite) { ember = new THREE.PointLight("#ff6a20", 16, 8 * k, 1.6); this.group.parent.add(ember); }
     // sand running off the lips when the head is up
-    const n = 420, pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3).fill(-9999), 3));
+    const n = level.lite ? 160 : 420, pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3).fill(-9999), 3));
     const pour = this.pour = new THREE.Points(pg, new THREE.PointsMaterial({ color: "#c9a071", size: 0.16, map: grain(), transparent: true, opacity: 0.75, alphaTest: 0.05, depthWrite: false }));
     pour.frustumCulled = false; pour.userData = { v: new Float32Array(n * 3), life: new Float32Array(n), t: 0 }; this.group.add(pour);
   }

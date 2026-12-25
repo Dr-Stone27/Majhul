@@ -322,7 +322,7 @@ export class Ride {
   }
 
   #dust(dt) {
-    const c = this.chain, F = frameOf(), few = this.world.few ? 0.45 : 1, lo = this.loose, clear = 1 - this.wide * 0.6, len = this.worm.length;
+    const c = this.chain, F = frameOf(), few = this.world.spray, lo = this.loose, clear = 1 - this.wide * 0.6, len = this.worm.length;
     // a wake at the head, and in a drift a wall off the side the body is sliding towards
     this.spray += dt * (260 + lo * (420 + 320 * this.depth) + this.boost * 500) * few;
     for (; this.spray > 1; this.spray--) {
@@ -345,7 +345,7 @@ export class Ride {
     }
   }
   #rivalDust(dt) {
-    const r = this.rival, c = this.rchain, F = frameOf(), few = this.world.few ? 0.45 : 1, hot = r.phase === "charge" || r.phase === "rise";
+    const r = this.rival, c = this.rchain, F = frameOf(), few = this.world.spray, hot = r.phase === "charge" || r.phase === "rise";
     for (r.spray += dt * (hot ? 520 : 220) * few; r.spray > 1; r.spray--) {
       const bow = hot && Math.random() < 0.55, ss = bow ? 0 : Math.random() * 90; c.frame(ss, F);
       if (bow) F.p.addScaledVector(F.t, 6 + Math.random() * 12); // the swell running ahead of it, straight at you

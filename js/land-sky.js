@@ -14,7 +14,7 @@ const NUM = ["power", "fill", "fog", "disc", "moon"], COL = ["light", "hemiSky",
 const make = m => { const o = { sun: new THREE.Vector3(...m.sun).normalize() }; for (const k of NUM) o[k] = m[k]; for (const k of COL) o[k] = new THREE.Color(m[k]); return o; };
 const STORM_HAZE = new THREE.Color("#c39a6e"), STORM_FOG = 0.027;
 
-export function buildSky({ scene, sun, hemi, sky, moons, dust, SUN, WIND, few }) {
+export function buildSky({ scene, sun, hemi, sky, moons, dust, SUN, WIND, few, lite }) {
   const cur = make(MOODS.morning), from = make(MOODS.morning), to = make(MOODS.morning);
   let k = 1, dur = 0, dirty = true, shown = -1;
   const copy = (a, b) => { a.sun.copy(b.sun); for (const n of NUM) a[n] = b[n]; for (const n of COL) a[n].copy(b[n]); };
@@ -26,7 +26,7 @@ export function buildSky({ scene, sun, hemi, sky, moons, dust, SUN, WIND, few })
   }
 
   // streaming sand: long thin streaks and a few broad soft sheets, wrapped in a box round the camera
-  const N = few ? 1600 : 4200, g = new THREE.InstancedBufferGeometry();
+  const N = lite ? 800 : few ? 1600 : 4200, g = new THREE.InstancedBufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
   const seed = new Float32Array(N * 4); for (let i = 0; i < seed.length; i++) seed[i] = Math.random();
   g.setAttribute("seed", new THREE.InstancedBufferAttribute(seed, 4)); g.instanceCount = N;
