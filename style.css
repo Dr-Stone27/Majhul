@@ -124,7 +124,6 @@ body.singing :is(#knob:not(.held),#b-hold,#b-shout),body.still :is(#knob,#b-hold
 #b-shout{touch-action:none;width:76px;height:76px;right:calc(150px + var(--sr));bottom:calc(76px + var(--sb));padding:0;font-size:17px}
 #b-shout:active{background:var(--pick);color:var(--ink)}
 #knob{pointer-events:none;width:0;height:0;left:calc(118px + var(--sl));bottom:calc(86px + var(--sb))}
-#knob.held{left:0;top:0;bottom:auto}
 #knob::before{content:"";position:absolute;left:-86px;top:-34px;width:172px;height:68px;border-radius:34px;border:2px solid #f0e4d066;
   background:#20150e80 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 172 68' fill='none' stroke='%23f0e4d0' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M26 25l-9 9 9 9M146 25l9 9-9 9'/%3E%3C/svg%3E") center/100% 100%}
 #knob i{position:absolute;left:-28px;top:-28px;width:56px;height:56px;border-radius:50%;border:2px solid var(--panel);background:#f0e4d0bf}

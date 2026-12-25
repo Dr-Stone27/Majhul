@@ -10,7 +10,7 @@ import { createGame } from "./game.js";
 import { UI } from "./words.js";
 import { $, touch, hands as follow, edges } from "./ui.js";
 import { level, choose, note } from "./level.js";
-import { Pace, marks, budget, opening } from "./pace.js";
+import { Pace, marks, budget, opening, split } from "./pace.js";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, v = (x, y, z) => new THREE.Vector3(x, y, z);
 let renderer; choose();
@@ -143,7 +143,8 @@ const small = Math.min(innerWidth, innerHeight) < 600; let gap = 0; // gap: the 
 let W = innerWidth, H = innerHeight, drawn = "";
 const pace = new Pace(level.n, marks(W, H, devicePixelRatio), {
   change(s) { gap = small || s.gap > 17 ? s.gap : 0; world.air(s.air); world.sun.shadow.intensity = s.shade ? 1 : 0; renderer.shadowMap.autoUpdate = s.shade; draw(); },
-  weak() { if (level.n > 1) note({ cap: level.n - 1 }); } // the level below from the next visit
+  weak() { if (level.n > 1) note({ cap: level.n - 1 }); }, // the level below from the next visit
+  learn(real) { note({ real }); }
 });
 // Draw the opening scene a few times, to the end, and see how long the chip takes. That says how fast this device really is.
 function settle() {
@@ -153,6 +154,8 @@ function settle() {
   // too much for it, and not by a hair: start again on the level that fits. Once a visit, or it would keep the player waiting
   if (want < level.n && budget(slow * 0.8, m) < level.n && note({ slow, cap: level.n - 1 })) { let again = true; try { again = sessionStorage.getItem("majhul-again"); sessionStorage.setItem("majhul-again", "1"); } catch {} if (!again) { location.reload(); return false; } }
   else note({ slow });
+  // a weaker phone is timed once more with a soft picture: if that is hardly quicker, sharpness is not what holds it up, and it can keep it
+  if (level.n === 1) { const soft = 0.6; let less = run(soft, 1); const n = less > 25 ? 1 : 5, end = performance.now() + 250; do less = Math.min(less, run(soft, n)); while (performance.now() < end); pace.slow = split(1, m, m.top, one, soft, less); pace.real = level.real; level.soft = less; }
   pace.title();
   return true;
 }
@@ -188,14 +191,17 @@ pad.addEventListener("touchstart", e => e.preventDefault(), { passive: false });
 pad.addEventListener("pointerdown", e => {
   if (!game.inPlay) return; e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch {} game.wake();
   const steer = game.state === "ride" && e.clientX < W / 2;
-  fingers.set(e.pointerId, { kind: steer ? "steer" : "hold", x: e.clientX, y: e.clientY, value: 0 });
-  if (steer) { knob.classList.add("held"); knob.style.transform = `translate(${e.clientX}px,${e.clientY}px)`; knob.firstElementChild.style.transform = "translateX(0)"; } // the stick comes to the thumb
+  // the pad never moves. A thumb on it steers from its middle; one that lands elsewhere on the left steers from where it landed
+  const c = knob.getBoundingClientRect(), on = Math.abs(e.clientX - c.left) < 116 && Math.abs(e.clientY - c.top) < 74;
+  fingers.set(e.pointerId, { kind: steer ? "steer" : "hold", x: on ? c.left : e.clientX, value: 0 });
+  if (steer) { knob.classList.add("held"); slide(fingers.get(e.pointerId), e.clientX, on); }
   hands();
 });
-pad.addEventListener("pointermove", e => { const f = fingers.get(e.pointerId); if (!f || f.kind !== "steer") return; const reach = 56; let dx = e.clientX - f.x; if (Math.abs(dx) > reach) { f.x = e.clientX - Math.sign(dx) * reach; dx = Math.sign(dx) * reach; knob.style.transform = `translate(${f.x}px,${f.y}px)`; } // the stick follows a thumb that slides past its end, so turning back is felt at once
-  f.value = Math.abs(dx) < 6 ? 0 : dx / reach; knob.firstElementChild.style.transform = `translateX(${dx}px)`; hands(); });
+const REACH = 56; // how far the stick goes each way
+function slide(f, x, on) { let dx = x - f.x; if (Math.abs(dx) > REACH) { if (!on) f.x = x - Math.sign(dx) * REACH; dx = Math.sign(dx) * REACH; } f.on = on; f.value = Math.abs(dx) < 6 ? 0 : dx / REACH; knob.firstElementChild.style.transform = `translateX(${dx}px)`; }
+pad.addEventListener("pointermove", e => { const f = fingers.get(e.pointerId); if (!f || f.kind !== "steer") return; slide(f, e.clientX, f.on); hands(); });
 const lift = e => { const f = fingers.get(e.pointerId); if (!f) return; fingers.delete(e.pointerId); if (f.kind === "steer") restKnob(); hands(); };
-function restKnob() { const k = $("#knob"); k.classList.remove("held"); k.style.transform = k.firstElementChild.style.transform = ""; }
+function restKnob() { const k = $("#knob"); k.classList.remove("held"); k.firstElementChild.style.transform = ""; }
 pad.addEventListener("pointerup", lift); pad.addEventListener("pointercancel", lift); pad.addEventListener("lostpointercapture", lift);
 pad.addEventListener("contextmenu", e => e.preventDefault());
 const shout = $("#b-shout"); shout.textContent = UI.shout;
@@ -234,12 +240,12 @@ renderer.setAnimationLoop(n => {
   if (manual || gap && n - last < gap - 3) return; // not time for the next one yet
   const ms = n - last; last = n;
   if (game.inPlay && !game.paused) { if (!began) { began = true; pace.start(); } pace.frame(ms); }
-  tell?.(ms); frame(Math.min(0.05, Math.max(0, ms / 1000)));
+  tell?.(ms); const a = performance.now(); frame(Math.min(0.05, Math.max(0, ms / 1000))); work += performance.now() - a;
 });
 // ?speed writes the real numbers in the corner, for a picture of the screen
-let tell = null; if (/[?&]speed/.test(location.search)) {
+let work = 0, tell = null; if (/[?&]speed/.test(location.search)) {
   const box = document.body.appendChild(document.createElement("pre")); box.style.cssText = "position:fixed;right:72px;top:12px;z-index:99;margin:0;padding:6px 10px;font:12px/1.35 ui-monospace,monospace;color:#fff;background:#000b;pointer-events:none;white-space:pre-wrap;max-width:46vw"; let t = 0, k = 0, worst = 0;
-  tell = ms => { t += ms; k++; worst = Math.max(worst, ms); if (t < 1000) return; const s = renderer.getDrawingBufferSize(new THREE.Vector2()); const p = pace.step; box.textContent = `${(k * 1000 / t).toFixed(0)} a second (aim ${gap ? Math.round(1000 / gap) : "screen"}), longest ${worst.toFixed(0)} ms\nlevel ${level.n} of 4 (${level.why}), step ${pace.at + 1} of ${pace.steps.length}\n${s.x}x${s.y}, dust ${Math.round(p.air * 100)}%, shadows ${p.shade ? "on" : "off"}\nchip ${level.score.toFixed(3)}, scene ${level.time?.toFixed(1) ?? "?"} ms, slow ${level.slow.toFixed(1)}\n${level.chip}`; t = k = worst = 0; };
+  tell = ms => { t += ms; k++; worst = Math.max(worst, ms); if (t < 1000) return; const s = renderer.getDrawingBufferSize(new THREE.Vector2()); const p = pace.step; box.textContent = `${(k * 1000 / t).toFixed(0)} a second (aim ${gap ? Math.round(1000 / gap) : "screen"}), longest ${worst.toFixed(0)} ms\nlevel ${level.n} of 4 (${level.why}), step ${pace.at + 1} of ${pace.steps.length}\n${s.x}x${s.y}, dust ${Math.round(p.air * 100)}%, shadows ${p.shade ? "on" : "off"}\nchip ${level.score.toFixed(3)}, scene ${level.time?.toFixed(1) ?? "?"} ms${level.soft ? `, soft ${level.soft.toFixed(1)}, ride ${pace.real.toFixed(2)}` : ""}, slow ${level.slow.toFixed(1)}, processor ${(work / k).toFixed(1)} ms\nsound ${game.sound.weak ? "light" : "full"}${game.sound.thin ? ", thinned" : ""}, lost ${Math.round(game.sound.lost * 1000)} ms\n${level.chip}`; t = k = worst = work = 0; };
 }
 // for testing: run the game forward by hand
 window.__game = { level, pace, settle, picture: () => ({ n: level.n, at: pace.at, of: pace.steps.length, ...pace.step, ratio: renderer.getPixelRatio()}), THREE, height, world, worm, ride, cam, renderer, scene, game, step(seconds = 1 / 60, live, unseen = false) { manual = true; blind = unseen; const n = Math.max(1, Math.round(seconds * 60)); for (let i = 0; i < n; i++) frame(1 / 60); blind = false; if (live) { manual = false; last = performance.now(); } } };

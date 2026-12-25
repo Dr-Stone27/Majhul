@@ -17,12 +17,12 @@ import { SOUNDS } from "./words.js";
 
 const ID = { dune: 825860, gale: 146914, shovel: 467301, slide: 438684, rumble: 321812, quake: 222521, sub: 428073, thump: 149966, clip: 399926, cloth: 701647, crowd: 101871, lament: 587232,
   call: 482801, answer: 527740, effort: 803168, rope: 145721, swish: 855844, skid: 268909, pour: 627070, skin: 345636 };
-const LA = 0.35; // seconds scheduled ahead
 const cache = new Map(); // decoded recordings, shared by every Sound. Nothing is saved to disk.
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, Number.isFinite(x) ? x : 0));
 const lerp = (a, b, k) => a + (b - a) * k;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.random() * a.length | 0];
+const ECHO = 0.3;
 const E = 41.2; // the lament settles on E, so everything low is tuned to it
 
 // cluster notes in semitones from E4: far apart and consonant when safe, inside two semitones at the edge
@@ -33,8 +33,10 @@ export class Sound {
   static credits = [{ title: "Lament #5", by: "womb_affliction", licence: "CC BY 4.0", page: "https://freesound.org/s/587232/", licencePage: "https://creativecommons.org/licenses/by/4.0/", changes: "slowed, reversed, cut into fragments and grains, filtered, layered and reverberated" }];
 
   // context is only passed by the test page, to render offline
-  constructor({ context = null, volume = 0.8 } = {}) {
-    this.ctx = context; this.offline = !!context; this.on = false; this._vol = volume; this.failed = []; this.log = [];
+  // weak: a slower device. The same music and recordings with a cheaper echo and a bigger cushion, because a processor that can't finish in time leaves holes
+  constructor({ context = null, volume = 0.8, weak = false } = {}) {
+    this.weak = weak; this.ahead = weak ? 0.8 : 0.35; // seconds scheduled ahead
+    this.ctx = context; this.offline = !!context; this.on = false; this._vol = volume; this.failed = []; this.log = []; this.lost = 0; this.thin = false;
     this.state = { mode: "title", threat: 0, lean: 0, danger: 0, speed: 0, storm: 0, wide: 0, ride: 1, crew: 1 };
     this.ready = Promise.resolve(); this.buf = {};
   }
@@ -46,7 +48,8 @@ export class Sound {
     if (!this.ctx) {
       try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {} // iPhones: play even with the ring switch on silent
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext; if (!AC) { this.on = false; return; }
-      this.ctx = new AC({ latencyHint: "interactive" });
+      // Android phones get more time to finish each piece of sound. 24,000 samples a second is all a phone's speaker needs, for half the work
+      const android = /Android/.test(navigator.userAgent); try { this.ctx = new AC(this.weak ? { latencyHint: 0.16, sampleRate: 24000 } : { latencyHint: android ? 0.08 : "interactive" }); } catch { this.ctx = new AC(); }
     }
     const c = this.ctx;
     if (!this.out) { this._build(); this.ready = this._load(); }
@@ -67,7 +70,7 @@ export class Sound {
     if (!this.on) return;
     clearTimeout(this._off);
     if (document.hidden) { this._to(this.fade.gain, 0, 0.03); this._off = setTimeout(() => this.ctx.suspend(), 200); }
-    else this.ctx.resume().then(() => { this._resync(); this._to(this.fade.gain, 1, 0.15); }).catch(() => {});
+    else this.ctx.resume().then(() => { this.watch = null; this._resync(); this._to(this.fade.gain, 1, 0.15); }).catch(() => {});
   }
   _resync() { const t = this.ctx.currentTime; for (const s of Object.values(this.streams)) s.next = Math.max(s.next, t); this.nextBeat = Math.max(this.nextBeat, t); this.nextDrum = Math.max(this.nextDrum, t); }
 
@@ -79,9 +82,11 @@ export class Sound {
 
   // ---------- graph ----------
   _gain(v, out) { const g = this.ctx.createGain(); g.gain.value = v; if (out) g.connect(out); return g; }
-  _filter(type, f, q = 0.7, out) { const n = this.ctx.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; if (out) n.connect(out); return n; }
-  _osc(type, f, out) { const o = this.ctx.createOscillator(); o.type = type; o.frequency.value = f; if (out) o.connect(out); o.start(); return o; }
-  _pan(p, out) { if (!this.ctx.createStereoPanner) return this._gain(1, out); const n = this.ctx.createStereoPanner(); n.pan.value = p; n.connect(out); return n; }
+  _filter(type, f, q = 0.7, out) { const n = this.ctx.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; this._slow(n.frequency, n.Q, n.gain, n.detune); if (out) n.connect(out); return n; }
+  _osc(type, f, out) { const o = this.ctx.createOscillator(); o.type = type; o.frequency.value = f; this._slow(o.frequency, o.detune); if (out) o.connect(out); o.start(); return o; }
+  // on a weak device a moving filter or pitch is worked out 190 times a second instead of 24,000
+  _slow(...params) { if (this.weak) for (const p of params) try { p.automationRate = "k-rate"; } catch {} }
+  _pan(p, out) { if (!this.ctx.createStereoPanner) return this._gain(1, out); const n = this.ctx.createStereoPanner(); n.pan.value = p; this._slow(n.pan); n.connect(out); return n; }
   _shaper(fn, out) { const w = this.ctx.createWaveShaper(), n = 2049, a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = fn(i / (n - 1) * 2 - 1); w.curve = a; if (out) w.connect(out); return w; }
   _to(param, v, tc = 0.12) { if (param._v !== undefined && Math.abs(param._v - v) < 1e-4) return; param._v = v; param.setTargetAtTime(v, this.ctx.currentTime, tc); }
 
@@ -103,9 +108,10 @@ export class Sound {
     this.warn = this._gain(1, this.hush);
 
     // a made-up stone hall, so no impulse file is needed
+    if (this.weak) this._echo(); else {
     const len = c.sampleRate * 2.8 | 0, ir = c.createBuffer(2, len, c.sampleRate);
     for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < len; i++) { const k = i / len; lp += (Math.random() * 2 - 1 - lp) * (0.7 - 0.5 * k); d[i] = lp * Math.pow(1 - k, 2.6) * (i < 900 ? i / 900 : 1); } }
-    this.verb = c.createConvolver(); this.verb.buffer = ir; this.verb.connect(this._gain(0.5, this.hush));
+    this.verb = c.createConvolver(); this.verb.buffer = ir; this.verb.connect(this._gain(0.5, this.hush)); }
     this.noise = c.createBuffer(1, c.sampleRate * 11, c.sampleRate);
     { const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
     // grit: single grains of sand hitting
@@ -137,24 +143,26 @@ export class Sound {
     // overtone singing: one low voice, a narrow filter walking up its harmonics
     this.gOver = this._gain(0, this.bed);
     this.overBP = this._filter("bandpass", E * 16, 28, this._gain(2.2, this.gOver)); this._osc("sawtooth", E * 2, this.overBP);
-    this.overBP.connect(this._gain(0.4, this.verb)); this.nextOver = 0;
+    const overE = this._gain(1.5, this.verb); this.gOver.connect(overE); this.nextOver = 0;
     // the large choir of the last rides
     this.gChoir = this._gain(0, this.bed);
-    for (const [f, q] of [[520, 3], [950, 5]]) { const bp = this._filter("bandpass", f, q, this.gChoir); bp.connect(this._gain(0.5, this.verb)); for (const n of [2, 3, 4.015]) this._osc("sawtooth", E * n, this._gain(0.11, bp)); }
+    for (const [f, q] of [[520, 3], [950, 5]]) { const bp = this._filter("bandpass", f, q, this.gChoir); for (const n of [2, 3, 4.015]) this._osc("sawtooth", E * n, this._gain(0.11, bp)); }
+
+    const choirE = this._gain(1.6, this.verb); this.gChoir.connect(choirE);
 
     // --- cluster: six low bowed strings that crowd together with the danger ---
     // a shiver over the whole cluster that deepens and quickens with danger
     this.shiver = this._gain(1, this.bed); this.shiverAmp = this._gain(0); this.shiverAmp.connect(this.shiver.gain); this.shiverLFO = this._osc("sine", 5, this.shiverAmp);
     this.gCluster = this._gain(0, this.shiver);
-    this.clusterLP = this._filter("lowpass", 1400, 0.7, this.gCluster); this.gCluster.connect(this._gain(0.35, this.verb));
+    this.clusterLP = this._filter("lowpass", 1400, 0.7, this.gCluster); const clusterE = this._gain(0.35, this.verb); this.gCluster.connect(clusterE);
     const sum = this._filter("highpass", 90, 0.7, this.clusterLP), body = this._filter("peaking", 310, 1.1, sum); body.gain.value = 5; // a big wooden body, no vowel in it
     this.singers = clusterNotes(0).map((n, i) => {
       const o = this._osc("sawtooth", E * 4 * 2 ** (n / 12), this._gain(0.12, body));
-      const vib = this._gain(0.25); vib.connect(o.frequency); this._osc("sine", 4.3 + i * 0.37 + Math.random() * 0.2, vib);
+      if (this.weak) return o; const vib = this._gain(0.25); vib.connect(o.frequency); this._osc("sine", 4.3 + i * 0.37 + Math.random() * 0.2, vib);
       return o;
     });
     // two high voices a quarter-tone apart, only near the edge; a phone speaker carries them
-    this.gEdge = this._gain(0, this.shiver); this.gEdge.connect(this._gain(0.3, this.verb));
+    this.gEdge = this._gain(0, this.shiver); const edgeE = this._gain(0.3, this.verb); this.gEdge.connect(edgeE);
     { const bp = this._filter("bandpass", 1500, 1.6, this.gEdge); for (const n of [-0.3, 0.3]) this._osc("sawtooth", E * 32 * 2 ** (n / 12), this._gain(0.5, bp)); }
     this.cloth = this._gain(0, this.sfx);
     // what he hears close up, hanging off the line
@@ -162,10 +170,19 @@ export class Sound {
     this.gSkid = this._gain(0, this._filter("highpass", 130, 0.7, this.sfx)); this.gPour = this._gain(0, this._filter("highpass", 200, 0.7, this.sfx));
     this.nextEffort = 0; this.lastShout = -99; this.lastCall = -1;
 
+    this.layers = [[this.gBreath, [this.bed]], [this.gSelf, [this.bed]], [this.gOver, [this.bed, overE]], [this.gChoir, [this.bed, choirE]], [this.gCluster, [this.shiver, clusterE]], [this.gEdge, [this.shiver, edgeE]], [this.gRumble, [this.bed]]];
     this.streams = {}; this.nextBeat = this.nextDrum = 0; this.beat = 0;
     this.lastLament = -99; this.lastKind = ""; this.nextFar = 12; this.voices = [];
     this.overAt = -9; this.endAt = 0; this.silent = false; this.mode = ""; this.duckUntil = 0;
   }
+
+  // the same hall made from four echoes that feed themselves, for a tenth of the work
+  _echo() {
+    const c = this.ctx, out = this._gain(ECHO, this.hush); this.verb = this._gain(1);
+    for (const [d, p] of [[0.0531, -0.7], [0.0713, 0.7], [0.0937, -0.35], [0.1291, 0.35]]) { const l = c.createDelay(0.2), lp = this._filter("lowpass", 2400, 0.5); l.delayTime.value = d; this.verb.connect(l); l.connect(lp); lp.connect(this._gain(Math.pow(10, -3 * d / 1.9), l)); lp.connect(this._pan(p, out)); }
+  }
+  // a layer that has been silent for a few seconds is unplugged, so nothing is worked out that can't be heard
+  _plug(t) { for (const [g, outs] of this.layers) { if (g.gain._v > 0.0005) { g._heard = t; if (g._off) { g._off = false; for (const o of outs) g.connect(o); } } else if (!g._off && t - (g._heard ?? 0) > 6) { g._off = true; g.disconnect(); } } }
 
   async _load() {
     await Promise.all(Object.entries(ID).map(async ([key, id]) => {
@@ -296,9 +313,21 @@ export class Sound {
     const t = this.ctx.currentTime, s = this.state, w = (s.ride - 1) / 5, side = data.side ? Math.sign(data.side) : pick([-1, 1]);
     switch (name) {
       case "shout": this._call(t); break;
+      case "leap": { // off the crest and down onto its back, all from recordings: a push, cloth in the air, both feet on hide, the hooks biting
+        const down = t + 0.86;
+        this._play("effort", { when: t + 0.02, at: 4.17, dur: 0.42, gain: 0.6, rate: 0.86, fout: 0.14, hp: 120, send: 0.05 });
+        this._play("shovel", { when: t, at: 0.25, dur: 0.7, gain: 5, fout: 0.4 }); // sand kicked away
+        this._play("cloth", { when: t + 0.08, at: 5, dur: 0.85, gain: 1.7, fin: 0.12, fout: 0.25 });
+        this._play("swish", { when: t + 0.1, gain: 0.4, rate: 0.55, fout: 0.2 });
+        this._play("thump", { when: down, dur: 0.9, gain: 0.8, fin: 0.003, fout: 0.5, rate: 0.82 }); if (this.buf.skin) this._play("skin", { when: down + 0.05, dur: 0.6, gain: 0.5, fin: 0.002, fout: 0.4, rate: 0.6, lp: 700 });
+        this._play("skid", { when: down + 0.02, at: 1.2, dur: 0.9, gain: 6, rate: 0.8, fin: 0.01, fout: 0.6, hp: 130 }); this._play("pour", { when: down, at: 11.3, dur: 1.5, gain: 1.8, fin: 0.02, fout: 1, hp: 160 });
+        const k = this.clicks?.length ? this.clicks : [0]; for (const [w2, p] of [[0.16, -0.3], [0.3, 0.3]]) this._play("clip", { at: pick(k), dur: 0.35, gain: 0.7, when: down + w2, rate: rnd(0.72, 0.8), pan: p });
+        this._play("rope", { when: down + 0.36, at: 33.44, dur: 0.5, gain: 0.5, rate: 0.85, fin: 0.004, fout: 0.3, hp: 170, send: 0.12 });
+        this._play("effort", { when: down + 0.03, at: 5.55, dur: 0.6, gain: 0.3, rate: 0.84, fin: 0.03, fout: 0.3, hp: 120 }); break;
+      }
       case "hooked": {
         const k = this.clicks?.length ? this.clicks : [0];
-        for (let i = 0; i < 3; i++) { const w2 = t + i * rnd(0.09, 0.16); this._play("clip", { at: pick(k), dur: 0.35, gain: 0.75, when: w2, rate: rnd(0.9, 1.1), pan: rnd(-0.6, 0.6) }); this._tone({ type: "triangle", gain: 0.12, when: w2, d: 0.09, f: rnd(1900, 2500), f2: 1400 }); }
+        for (let i = 0; i < 3; i++) { const w2 = t + i * rnd(0.09, 0.16); this._play("clip", { at: pick(k), dur: 0.35, gain: 0.75, when: w2, rate: rnd(0.9, 1.1), pan: rnd(-0.6, 0.6) }); }
         // his people answer him as his call dies away. Fewer of them, a thinner answer; none, and nobody does
         if (s.mode === "ride" && s.crew > 0) for (let i = 0; i < Math.ceil(s.crew * 3); i++) this._play("answer", { when: t + 0.44 + i * rnd(0.02, 0.06), gain: 0.42, rate: [0.94, 1.03, 0.88][i] * rnd(0.98, 1.02), pan: [-0.5, 0.45, 0.05][i], hp: 160, lp: 3600, fin: 0.01, fout: 0.2, send: 0.35 });
         break;
@@ -403,7 +432,7 @@ export class Sound {
     const t = this.ctx.currentTime, st = this.streams[name] ||= { next: t, until: 0 };
     if (level > 0.001) st.until = t + 2;
     const b = buffer || this.buf[key]; if (!b || t >= st.until) { st.next = t; return; }
-    while (st.next < t + LA) {
+    while (st.next < t + this.ahead) {
       const L = rnd(...len), r = rnd(...rate), when = Math.max(st.next, t), end = Math.min(to ?? b.duration, b.duration) - L * r;
       const src = this.ctx.createBufferSource(), g = this.ctx.createGain(); src.buffer = b; src.playbackRate.value = r;
       const up = new Float32Array(16).map((_, i) => Math.sin(i / 15 * Math.PI / 2)), down = up.slice().reverse();
@@ -421,9 +450,18 @@ export class Sound {
     if (mode === "title") this.nextFar = t + 6;
   }
 
+  // is the device keeping up? Sound that was not finished in time shows as a clock that falls behind. If it keeps happening, the layers missed least go
+  _watch(t) {
+    if (this.ctx.state !== "running") { this.watch = null; return; } // stopped by a call or a locked screen, not slow
+    const w = this.watch ||= { from: 0, least: 0, was: null }, late = performance.now() / 1000 - t; if (!w.from) { w.from = t; w.least = late; }
+    w.least = Math.min(w.least, late); if (t - w.from < 4) return;
+    const gone = w.was === null ? 0 : w.least - w.was; if (gone > 0.01 && gone < 1.5) this.lost += gone; w.was = w.least; w.from = 0;
+    this.slip = (this.slip || 0) * 0.6 + (gone < 1.5 ? Math.max(0, gone) : 0); if (this.slip > 0.22) this.thin = true; // a slip now and then is nothing
+  }
+
   _tick() {
     if (!this.out || !this.on) return;
-    const t = this.ctx.currentTime, s = this.state;
+    const t = this.ctx.currentTime, s = this.state; if (!this.offline) this._watch(t); const extra = this.thin ? 0 : 1;
     if (s.mode !== this.mode) this._enter(s.mode);
     const ride = s.mode === "ride", end = s.mode === "end", title = s.mode === "title", w = (s.ride - 1) / 5;
     const st = ride ? clamp((s.storm - 0.1) / 0.6) : 0, calm = 1 - st; // storm strips the music
@@ -438,8 +476,8 @@ export class Sound {
     this._stream("gale", "gale", this.gGale, ((going ? 0.03 + sp * sp * 0.26 + wide * 0.08 : 0.025) * (1 - lean * 0.45) + st * 0.3) * windK, { from: 5, to: 145, len: [7, 11], xf: 2 });
     this._to(this.airBP.frequency, 420 + sp * 500 + st * (Math.sin(t * 0.9) * 180 + Math.sin(t * 2.3) * 90), 0.15);
     const noWind = this.buf.dune ? 0 : 0.05;
-    this._stream("air", null, this.gAir, (0.012 + noWind + sp * 0.02 + st * (0.12 + 0.05 * Math.sin(t * 1.3))) * windK, { buffer: this.noise, len: [3, 5], xf: 1 });
-    this._stream("grit", null, this.gGrit, (sp * sp * 0.16 + st * 0.25) * windK, { buffer: this.grit, len: [2.5, 4.5], xf: 0.6, rate: [0.8, 1.25] });
+    this._stream("air", null, this.gAir, this.weak && this.buf.dune && st < 0.05 ? 0 : (0.012 + noWind + sp * 0.02 + st * (0.12 + 0.05 * Math.sin(t * 1.3))) * windK, { buffer: this.noise, len: [3, 5], xf: 1 });
+    this._stream("grit", null, this.gGrit, extra * (sp * sp * 0.16 + st * 0.25) * windK, { buffer: this.grit, len: [2.5, 4.5], xf: 0.6, rate: [0.8, 1.25] });
 
     const bedOn = end ? 0 : 1;
     this._to(this.gBreath.gain, bedOn * calm * (title ? 0.22 : s.mode === "song" ? 0.18 : 0.22 + w * 0.2), 0.6);
@@ -458,8 +496,8 @@ export class Sound {
       if (this.nextEffort > 0) { const [at, dur] = pick([[1.55, 0.36], [2.95, 0.34], [7.24, 0.38], [8.62, 0.34]]); this._play("effort", { at, dur, gain: (at === 1.55 ? 0.95 : 0.4) * (0.6 + dg * 0.8), rate: rnd(0.8, 0.9), fin: 0.02, fout: 0.14, hp: 120, send: 0.04 }); }
       this.nextEffort = t + rnd(1, 1.5) - dg * 0.55;
     } else if (lean < 0.3 && this.nextEffort < t) this.nextEffort = 0;
-    this._to(this.gSelf.gain, ride && s.ride >= 3 ? calm * (0.12 + w * 0.22) : 0, 1);
-    this._to(this.gOver.gain, ride && s.ride >= 4 ? calm * (0.05 + w * 0.09) * (1 - dg * 0.7) : 0, 1.2);
+    this._to(this.gSelf.gain, extra && ride && s.ride >= 3 ? calm * (0.12 + w * 0.22) : 0, 1);
+    this._to(this.gOver.gain, extra && ride && s.ride >= 4 ? calm * (0.05 + w * 0.09) * (1 - dg * 0.7) : 0, 1.2);
     if (t >= this.nextOver) { this.overBP.frequency.setTargetAtTime(E * 2 * pick([6, 7, 8, 9, 10, 12]), t, 0.25); this.nextOver = t + rnd(0.9, 2.6); }
     this._to(this.gChoir.gain, ride && s.ride >= 5 ? calm * (s.ride === 6 ? 0.32 : 0.17) * (0.6 + wide * 0.4) : 0, 1.5);
 
@@ -468,7 +506,7 @@ export class Sound {
     notes.forEach((n, i) => this._to(this.singers[i].frequency, E * 4 * 2 ** (n / 12), 0.09));
     this._to(this.gCluster.gain, lv * (0.11 + dg * 0.46), 0.1);
     const near = clamp((dg - 0.35) / 0.65), shake = 0.34 * dg * dg;
-    this._to(this.gEdge.gain, lv * near * near * 0.9, 0.1);
+    this._to(this.gEdge.gain, extra * lv * near * near * 0.9, 0.1);
     this._to(this.shiver.gain, 1 - shake, 0.1); this._to(this.shiverAmp.gain, shake, 0.1); this._to(this.shiverLFO.frequency, 5 + dg * 7, 0.2);
     this._to(this.clusterLP.frequency, 420 + dg * 3200, 0.1);
 
@@ -477,18 +515,19 @@ export class Sound {
     if (Math.max(push, amb) > 0.05) {
       if (this.nextBeat < t) this.nextBeat = t + 0.02;
       const step = 60 / lerp(62, 148, push) / 2;
-      while (this.nextBeat < t + LA) {
+      while (this.nextBeat < t + this.ahead) {
         const k = this.beat++ % 8, when = this.nextBeat + rnd(-0.012, 0.012), v = 0.2 + push * 0.55 + amb * 0.25;
         if (push > 0.05 && (k === 0 || (k === 5 && push > 0.45) || (k === 3 && push > 0.75))) this._thumper(when, (0.3 + push * 0.65) * (k ? 0.7 : 1) * (1 - st * 0.3));
         else if (s.ride >= 6 && k === 4 && ride && calm > 0.5) this._thumper(when, 0.3);
         const skin = [1, 0, 0.45, 0.7, 0, 0.55, 0.8, 0.35][k]; // a big frame drum under a drift, harder and closer as the plate nears the sand
         if (lean > 0.12 && skin && this.buf.skin) this._play("skin", { out: this.sfx, gain: skin * clamp(lean * 1.3) * (0.5 + dg * 0.6) * (1 - st * 0.4), when, dur: 0.9, fin: 0.002, fout: 0.6, rate: (k % 4 ? 0.98 : 0.78) * rnd(0.98, 1.02), pan: k % 2 ? 0.22 : -0.22, send: 0.16 });
         const beat = k % 2 === 0 ? k > 0 || push <= 0.05 : Math.random() < push * 0.9;
-        if (beat && Math.random() < 0.85) this._whisper(when, v * (k % 4 === 2 ? 1.2 : 0.75));
+        if (beat && Math.random() < (extra ? 0.85 : 0.4)) this._whisper(when, v * (k % 4 === 2 ? 1.2 : 0.75));
         if (push > 0.7 && Math.random() < (push - 0.7) * 1.6) this._whisper(when + step / 2, v * 0.6);
         this.nextBeat += step;
       }
     }
+    this._plug(t);
     if (title && t >= this.nextFar) { this._fragment(0.3); this.nextFar = t + rnd(17, 31); }
 
     // the ending: the voice alone. The only drum after it is the one the child is playing

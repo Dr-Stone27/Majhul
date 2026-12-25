@@ -51,6 +51,7 @@ export const note = o => { if (asked) return false; try { localStorage.setItem(K
 export function choose() {
   const k = kept(), set = (n, why) => { level.n = n; level.why = why; };
   if (!k || asked || /[?&]speed/.test(location.search)) try { probe(); } catch (e) { console.warn("picture", e); }
+  level.real = k?.real || 1;
   level.slow = k?.slow || (level.score || 0.12) / REFERENCE; // no score at all: a guess in the middle, and main.js corrects it
   const n = { light: 1, full: 4 }[asked] || Math.floor(+asked);
   if (n >= 1 && n <= 4) set(n, "asked for"); else set(Math.min(k?.cap || 4, budget(level.slow, marks(innerWidth, innerHeight, devicePixelRatio))), k ? "from last time" : "timed");

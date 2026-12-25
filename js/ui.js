@@ -28,7 +28,7 @@ export function edges(w, h) {
 export const canFill = iphone && !navigator.standalone && !matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
 // what the right thumb does at this moment, and which control the lesson is about
 export function thumb(label = "", teach = "") { const b = $("#b-hold"); if (b.textContent !== label) b.textContent = label; document.body.classList.toggle("still", !label); if (document.body.dataset.teach !== teach) document.body.dataset.teach = teach; }
-const BUZZ = { hooked: 35, cable: 60, crash: 140, struck: 140, lost: 90, reached: 90, thump: 10 }; // phones that can shake
+const BUZZ = { hooked: 35, leap: 35, cable: 60, crash: 140, struck: 140, lost: 90, reached: 90, thump: 10 }; // phones that can shake
 export const buzz = name => { if (BUZZ[name] && touch() && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(BUZZ[name]); } catch {} };
 export const button = (textContent, onclick, cls = "") => el("button", { type: "button", textContent, onclick, className: "btn " + cls });
 const link = (href, t) => el("a", { href, target: "_blank", rel: "noopener", textContent: t });
@@ -54,7 +54,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 export function cloth(o = {}) {
   const c = el("canvas", { className: "cloth" + (o.done || o.now !== undefined ? "" : " bare") }); c.setAttribute("aria-hidden", "true");
   const named = o.known ? 6 : 0; if (o.now === undefined || still.matches) weave(c, { ...o, named });
-  else { const t0 = performance.now(), go = n => { const k = Math.min(1, (n - t0) / 5200); weave(c, { ...o, named, k: k * 0.999 }); if (k < 1 && (c.isConnected || n - t0 < 200)) requestAnimationFrame(go); }; weave(c, { ...o, named, k: 0 }); requestAnimationFrame(go); }
+  else { let was = 0; const t0 = performance.now(), go = n => { const k = Math.max(0, Math.min(1, (n - t0) / 5200)); if (k - was > 0.008 || k === 1) { weave(c, { ...o, named, k: k * 0.999, was: was * 0.999 }); was = k; } if (k < 1 && (c.isConnected || n - t0 < 200)) requestAnimationFrame(go); }; weave(c, { ...o, named, k: 0 }); requestAnimationFrame(go); }
   c.fill = (n) => weave(c, { done: 6, named: n }); return c;
 }
 

@@ -6,6 +6,7 @@ import { Worm } from "./worm.js";
 import { driver, prophet, raider, child, crew } from "./people.js";
 import * as Props from "./props.js";
 import { Sound } from "./sound.js";
+import { level } from "./level.js";
 import { RIDES } from "./rides.js";
 import { UI, RIDE_NAMES, GOALS, BEFORE, AFTER, LAST, CREW_END, LINES, LOSS, GONE, SLIPPING } from "./words.js";
 import { $, el, button, panel, line, verse, fade, drum, extras, hush, touch, song, hud, cloth, pointer, thumb, buzz, canFill } from "./ui.js";
@@ -57,7 +58,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   const save = { ride: 0, cp: 0, alive: [true, true, true], walked: false, sound: true, cuts: [], ...load() };
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
 
-  const sound = new Sound(); let started = false;
+  const sound = new Sound({ weak: level.n < 3 }); let started = false;
   const wake = () => { if (save.sound && !started) { started = true; sound.volume = 1; sound.start()?.catch?.(() => { started = false; }); } };
   const hit = (n, d) => { buzz(n); if (save.sound && started) sound.hit?.(n, d); };
   const setSound = on => { save.sound = on; keep(); if (on) wake(); else if (started) { sound.stop?.(); started = false; } };
@@ -219,7 +220,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
         const s = past(); coming.rise = -3 + (RISE + 3) * ease((s + 120) / 120); if (s > -120 && !f.told) { f.told = true; hit("sign"); }
         const ready = s > 6 && s < 54;
         f.warn -= dt; line(ready ? say(input.hold && !press ? "release" : "leap") : f.warn > 0 ? say("soon") : say("coming"));
-        if (press && ready) { f.step = "leap"; f.t = 0; f.p0 = drivee().position.clone(); hit("hooked"); line(); }
+        if (press && ready) { f.step = "leap"; f.t = 0; f.p0 = drivee().position.clone(); hit("leap"); line(); }
         else if (press && s <= 6) f.warn = 1.6;
         if (s >= 54) { f.step = "missed"; f.t = 0; }
         for (let i = 0; i < 3; i++) { const x = coming.x + (Math.random() - 0.5) * 16, z = coming.z + (Math.random() - 0.5) * 16; world.puff(x, height(x, z) + 1, z, (Math.random() - 0.5) * 8, 4 + Math.random() * 6, (Math.random() - 0.5) * 8, 3, 2, 0.4); }
@@ -286,7 +287,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   function updateRide(dt) {
     const data = RIDES[G.n], I = ride.input;
     I.steer = G.lost || G.end ? 0 : input.steer; G.stale &&= input.hold; I.drift = !G.lost && !G.end && !G.stale && input.hold;
-    for (let k = Math.ceil(dt * 120), i = 0; i < k; i++) ride.step(dt / k);
+    pick(); for (let k = Math.ceil(dt * 120), i = 0; i < k; i++) ride.step(dt / k);
     const moved = Math.hypot(ride.X[0] - G.last[0], ride.Z[0] - G.last[1]); if (moved < 20) G.dist += moved; G.last = [ride.X[0], ride.Z[0]]; // a jump is a reset, not travel
     status(); if (G.lost || G.end) pointer(); G.clock += dt; G.noteT -= dt; tidy(dt); followOmen(dt);
     if (G.lost) { G.lostT += dt; if (G.lostT > 1.4) fade(true, LOSS[G.lost]); if (G.lostT > 2.8) { const why = G.lost; start(save.cp); G.retry = true; G.lastLoss = why; fade(false); } return; }
@@ -360,9 +361,11 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     if (u === "north") return omen ? spotAt.copy(omen.position).setY(omen.position.y + 118) : null;
     if (u === "leg") return ahead(G.f.target, 42, 9);
     if (u === "pass" && pass && !pass.inside) return spotAt.set(pass.entry.x, height(pass.entry.x, pass.entry.z) + 16, pass.entry.z);
-    if (u === "cables") { let best = null, d = 1e9; for (const c of cables) if (!c.cut) { const e = Math.hypot(c.b.x - ride.X[0], c.b.z - ride.Z[0]); if (e < d) { d = e; best = c; } } return best && spotAt.set(best.b.x, best.b.y + 15, best.b.z); }
+    if (u === "cables") return ride.seek && spotAt.copy(ride.seek).setY(ride.seek.y + 15);
     return null;
   }
+  // the cable to go for: the nearest, and it stays that one unless another is a good deal nearer, so the mark doesn't jump about
+  function pick() { let best = null, d = 1e9; if (!G.lost && !G.end) for (const c of cables) if (!c.cut) { const e = Math.hypot(c.b.x - ride.X[0], c.b.z - ride.Z[0]) - (c.b === ride.seek ? 30 : 0); if (e < d) { d = e; best = c.b; } } ride.seek = best; }
   const eye = v();
   function show(p) {
     if (!p) return pointer(); const w = $("#stage").clientWidth, h = $("#stage").clientHeight, m = 44; cam.updateMatrixWorld(); eye.copy(p).applyMatrix4(cam.matrixWorldInverse); const back = eye.z > -1;

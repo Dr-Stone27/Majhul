@@ -10,6 +10,8 @@ export const RISE = 2.6; // metres of worm showing above the sand. It is moving 
 const EDGE = 0.37;  // half width of the open edge, radians round the body
 const SAND = 0.86;  // where the still sand meets the hide, radians from the top
 export const TUNE = {
+  keen: 0.7,   // the tightest plain steering gets, radians a second, when a cable is close
+  reach: 16,   // how near the tail has to pass to cut one, metres
   onset: 0.3, fill: 3.5,          // seconds before the lean starts to deepen, then seconds from nothing to the sand
   into: 1.25, against: 0.7,       // steering into a drift deepens it faster, against it slower
   sweet: 0.68, flat: 0.04, fall: 0.27, // best release depth, how wide the best is, how fast it dies either side
@@ -70,7 +72,7 @@ export class Ride {
     this.group = new THREE.Group(); scene.add(this.group);
     const c = this.chain = new Chain(worm.length); this.X = c.X; this.Z = c.Z; this.frame = c.frame;
     this.input = { steer: 0, drift: false };
-    this.people = []; this.handlers = {}; this.obstacles = []; this.avoid = []; this.hung = []; this.cables = []; this.rival = null;
+    this.people = []; this.handlers = {}; this.obstacles = []; this.avoid = []; this.hung = []; this.cables = []; this.seek = null; this.rival = null;
     this.body = { frame: c.frame, length: worm.length, R, slipAt: s => c.slip[clamp(Math.round(s / D), 0, M - 1)], on: false }; world.bodies.push(this.body);
     const rc = this.rchain = new Chain(worm.length); this.rbody = { frame: rc.frame, length: worm.length, R, slipAt: s => rc.slip[clamp(Math.round(s / D), 0, M - 1)], on: false }; world.bodies.push(this.rbody);
     const add = (kind, i, s, a, up, down) => { const o = new THREE.Group(); o.add(up); if (down) o.add(down); this.group.add(o); const p = { kind, i, o, up, down, s, a, s0: s, a0: a, state: "on", t: 0 }; this.people.push(p); return p; };
@@ -124,7 +126,13 @@ export class Ride {
     } else this.depth = toward(this.depth, 0, this.flip ? 7 : 2.5, dt);
     const d = this.depth;
     // the turn: tighter the lower he goes
-    const drive = I.steer * 0.24 + (this.auto && !I.steer ? Math.sin(this.t * 0.45) * 0.1 : 0), k = this.dir * (0.3 + 0.48 * d + (into > 0 ? 0.08 : into < 0 ? -0.12 : 0));
+    // steering at something close by (a cable): plain steering turns so wide that you would circle it for ever, so it turns as tightly as it takes to get there
+    let keen = 0.24, round = -2; if (this.seek && ask) {
+      const sx = this.seek.x - this.X[0], sz = this.seek.z - this.Z[0], far = Math.hypot(sx, sz), e = turn(Math.atan2(sx, sz) - this.head);
+      if (-Math.sign(e) === ask) { if (Math.abs(e) > 0.9 && far < 70) round = 1; keen = clamp(2.5 * this.speed * Math.sin(Math.min(Math.abs(e), 1.571)) / Math.max(20, far), 0.24, TUNE.keen + 0.45 * clamp((this.round - 1.2) / 2.5, 0, 1)); }
+    }
+    this.round = clamp((this.round || 0) + round * dt, 0, 5); // seconds spent going round it: the turn goes on tightening, so nobody is left circling
+    const drive = I.steer * keen + (this.auto && !I.steer ? Math.sin(this.t * 0.45) * 0.1 : 0), k = this.dir * Math.max(0.3 + 0.48 * d + (into > 0 ? 0.08 : into < 0 ? -0.12 : 0), into > 0 && keen > 0.24 ? keen + 0.1 : 0);
     this.yaw = toward(this.yaw, drift ? k : drive, 3.2, dt); this.head -= this.yaw * dt;
     let sd = 38, ax = 0, az = 0; for (const o of this.avoid) { const ex = this.X[0] - o.x, ez = this.Z[0] - o.z, e = Math.max(4, Math.hypot(ex, ez)); if (e < 50) { ax += ex / e ** 4; az += ez / e ** 4; } sd = Math.min(sd, e); }
     if (sd < 38) { const a = turn(Math.atan2(ax, az) - this.head); if (Math.abs(a) < 2.4 || !this.shy) this.shy = Math.sign(a) || 1; this.head += Math.min(1, Math.abs(a)) * this.shy * (1 - sd / 38) * 3.6 * dt; } else this.shy = 0; // his worm will not cross the captured one
@@ -224,11 +232,11 @@ export class Ride {
     if (!this.cables.length) return; const c = this.chain, e = this.tmp ||= { d: v3(), w: v3(), p: v3() };
     this.cables.forEach((k, n) => {
       if (k.cut) return;
-      for (let i = 9; i < M; i++) { // anything swinging sideways behind the riders will do it, so a cable can be taken as it comes level
-        if (Math.abs(c.slip[i]) < 5) continue;
+      for (let i = 4; i < M; i++) { // the body going past it in a drift cuts it, from the rider's feet back. So does a tail that is still swinging after one
+        if (this.loose < 0.35 && (i < 9 || Math.abs(c.slip[i]) < 5)) continue;
         const px = c.X[i], pz = c.Z[i]; e.d.subVectors(k.b, k.a); const len = e.d.x * e.d.x + e.d.z * e.d.z || 1, t = clamp(((px - k.a.x) * e.d.x + (pz - k.a.z) * e.d.z) / len, 0, 1);
         e.w.copy(k.a).addScaledVector(e.d, t);
-        if (Math.hypot(px - e.w.x, pz - e.w.z) < 11 && Math.abs(e.w.y - height(e.w.x, e.w.z)) < 16) { k.cut = true; for (let q = 0; q < 26; q++) this.world.puff(e.w.x, e.w.y, e.w.z, (Math.random() - 0.5) * 16, Math.random() * 10, (Math.random() - 0.5) * 16, 1.2 + Math.random() * 2, 1.1, 0.7); this.emit("cable", { i: n }); break; }
+        if (Math.hypot(px - e.w.x, pz - e.w.z) < TUNE.reach && Math.abs(e.w.y - height(e.w.x, e.w.z)) < 16) { k.cut = true; for (let q = 0; q < 26; q++) this.world.puff(e.w.x, e.w.y, e.w.z, (Math.random() - 0.5) * 16, Math.random() * 10, (Math.random() - 0.5) * 16, 1.2 + Math.random() * 2, 1.1, 0.7); this.emit("cable", { i: n }); break; }
       }
     });
   }

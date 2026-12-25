@@ -32,16 +32,18 @@ function panel(i, filled) {
 const rough = new Float32Array(4096).map(() => Math.random()), K = 3; // each knot is 3 by 3, lit from the upper left
 const STITCH = [1.1, 1.04, 0.9, 1.06, 1, 0.84, 0.86, 0.8, 0.68], CORD = [0.8, 1.12, 0.72, 0.8, 1.12, 0.72, 0.8, 1.12, 0.72];
 // done: finished panels. now: the one on the loom, woven up to `k`. named: how many gaps are filled in.
-export function weave(canvas, { done = 0, now = -1, k = 1, named = 0 } = {}) {
+// was: how far it was woven last time. Then only the rows woven since are drawn: a phone can't draw the whole cloth again for every picture.
+export function weave(canvas, { done = 0, now = -1, k = 1, named = 0, was } = {}) {
   const W = PW * 6 * K, H = PH * K, x = canvas.getContext("2d"); if (canvas.width !== W) { canvas.width = W; canvas.height = H; }
-  const im = x.createImageData(W, H), D = im.data;
-  for (let n = 0; n < 6; n++) {
+  const one = was !== undefined, n0 = one ? now : 0, n1 = one ? now + 1 : 6, b0 = one ? Math.max(0, Math.floor(PH * (1 - k) - 1.6)) : 0, b1 = one ? Math.min(PH, Math.ceil(PH * (1 - was)) + 1) : PH;
+  const wide = (n1 - n0) * PW * K, im = x.createImageData(wide, (b1 - b0) * K), D = im.data;
+  for (let n = n0; n < n1; n++) {
     const full = panel(n, n < named), loom = panel(-1), edge = n < done ? 0 : n === now ? PH * (1 - k) : PH; // woven from the bottom up
-    for (let b = 0; b < PH; b++) for (let a = 0; a < PW; a++) {
+    for (let b = b0; b < b1; b++) for (let a = 0; a < PW; a++) {
       const over = b >= edge - rough[(a * 7 + n) & 4095] * 1.6, id = (over ? full : loom)[b * PW + a], c = RGB[id], cord = !over || id === ID.gap || id === ID.bare;
       const u = 0.9 + 0.2 * rough[(a * 31 + b * 57 + n * 911) & 4095] + 0.05 * Math.sin(b * 1.7 + n), S = cord ? CORD : STITCH;
-      for (let s = 0; s < 9; s++) { const q = (((b * K + (s / 3 | 0)) * W) + (n * PW + a) * K + s % 3) * 4, m = u * S[s]; D[q] = c[0] * m; D[q + 1] = c[1] * m; D[q + 2] = c[2] * m; D[q + 3] = 255; }
+      for (let s = 0; s < 9; s++) { const q = ((((b - b0) * K + (s / 3 | 0)) * wide) + ((n - n0) * PW + a) * K + s % 3) * 4, m = u * S[s]; D[q] = c[0] * m; D[q + 1] = c[1] * m; D[q + 2] = c[2] * m; D[q + 3] = 255; }
     }
   }
-  x.putImageData(im, 0, 0); return canvas;
+  x.putImageData(im, n0 * PW * K, b0 * K); return canvas;
 }
