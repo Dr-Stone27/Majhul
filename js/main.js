@@ -156,7 +156,7 @@ function settle() {
   else note({ slow });
   // a weaker phone is timed once more with a soft picture: if that is hardly quicker, sharpness is not what holds it up, and it can keep it
   if (level.n === 1) { const soft = 0.6; let less = run(soft, 1); const n = less > 25 ? 1 : 5, end = performance.now() + 250; do less = Math.min(less, run(soft, n)); while (performance.now() < end); pace.slow = split(1, m, m.top, one, soft, less); pace.real = level.real; level.soft = less; }
-  pace.title();
+  drawn = ""; pace.title(); draw(); // the timing above changed the size behind draw()'s back
   return true;
 }
 // The size comes from the page's own box, not the window: phones report the window late when they turn, or before their bars have moved.
@@ -230,7 +230,7 @@ await game.warm(async () => {
   await Promise.race([renderer.compileAsync(scene, cam), new Promise(r => setTimeout(r, 8000))]); renderer.render(scene, cam);
   for (const [o, a, b] of was) { o.visible = a; o.frustumCulled = b; }
 }).catch(e => console.warn("warm-up", e)); // only a head start: the game runs without it
-game.boot(); turned(); frame(1 / 60); let going = true; try { going = settle(); } catch (e) { console.warn("settle", e); size(); }
+game.boot(); turned(); frame(1 / 60); let going = true; try { going = settle(); } catch (e) { console.warn("settle", e); drawn = ""; size(); }
 if (going) $("#load").textContent = "";
 let last = performance.now(), manual = !going, began = false, before = last; const beats = [], back = () => pace.back();
 document.addEventListener("visibilitychange", back); addEventListener("focus", back); addEventListener("orientationchange", back);

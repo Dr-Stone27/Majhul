@@ -386,6 +386,8 @@ export class Sound {
         if (name === "overheld") this._play("effort", { when: t + 0.04, at: 11.52, dur: 0.75, gain: 0.5, rate: 0.9, fout: 0.35, hp: 120, send: 0.3 });
         break;
       }
+      case "graze": // its side drags along the rock
+        this._play("quake", { at: 0.6, dur: 1.4, gain: 0.3, fin: 0.01, fout: 0.9 }); this._breath({ gain: 0.6, a: 0.02, d: 0.9, f: 1800, f2: 420, q: 0.7, grit: true }); this._play("pour", { when: t + 0.05, at: 11.3, dur: 1.8, gain: 2, fin: 0.05, fout: 1.2 }); break;
       case "cable": // under tension, then gone
         this._duck(0.55, 0.8);
         this._breath({ gain: 0.9, a: 0.002, d: 0.08, f: 3200, q: 1.2 });

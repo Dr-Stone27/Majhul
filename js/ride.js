@@ -113,7 +113,7 @@ export class Ride {
     this.flip = Math.max(0, this.flip - dt);
     const drift = I.drift && !this.over && !this.needUp && !this.flip; this.body.on = true; this.t += dt; this.msgT -= dt;
     if (this.hookIn > 0 && (this.hookIn -= dt) <= 0) { this.hook = 5; this.say("hooked", 1.6); this.emit("hooked"); } this.hook = Math.max(0, this.hook - dt);
-    if (drift && !this.wasDrift) { this.dir = ask || (this.askedT < 0.6 && this.asked) || (this.rival?.phase === "charge" ? -this.rival.side : this.asked || -this.dir); Object.assign(this, { thrown: 0, turnT: 0, lost: null, lineOver: false, inSweet: false, depth: 0, held: 0, boost: 0, boostT: 0, wallow: 0 }); this.emit("drift"); }
+    if (drift && !this.wasDrift) { this.dir = ask || (this.askedT < 0.6 && this.asked) || (this.rival?.phase === "charge" ? -this.rival.side : this.lane ? this.lane.side : this.asked || -this.dir); Object.assign(this, { thrown: 0, turnT: 0, lost: null, lineOver: false, inSweet: false, depth: 0, held: 0, boost: 0, boostT: 0, wallow: 0 }); this.emit("drift"); }
     // steering the other way in a drift takes it over to that side: at once if it has only just begun, otherwise the rider comes up and throws the line across
     if (drift && ask && ask !== this.dir) { if (this.held < 0.35) this.dir = ask; else if ((this.turnT += dt) > 0.12) { this.turnT = 0; this.flip = 0.26; } } else this.turnT = 0;
     if (!drift && this.wasDrift && !this.over && !this.flip) this.#release();
@@ -121,7 +121,8 @@ export class Ride {
     const into = drift && I.steer ? Math.sign(I.steer) * this.dir : 0;
     if (drift) {
       if (!this.lineOver && this.held >= 0.14) { this.lineOver = true; this.emit("throw"); }
-      if (this.held > T.onset) this.depth = Math.min(1.08, this.depth + dt / T.fill * (into > 0 ? T.into : into < 0 ? T.against : 1));
+      const along = this.lane && this.dir === this.lane.side; // round a bend between rocks it settles at its best and stays there, since the bend is longer than a drift can be held
+      if (this.held > T.onset) this.depth = Math.min(along && !this.lane.out ? Math.max(T.sweet, this.depth) : 1.08, this.depth + dt / T.fill * (into > 0 ? T.into : into < 0 ? T.against : 1) * (along && this.depth >= T.sweet ? 0.5 : 1));
       if (!this.inSweet && this.depth >= T.sweet - T.flat) { this.inSweet = true; this.#crack(1); }
     } else this.depth = toward(this.depth, 0, this.flip ? 7 : 2.5, dt);
     const d = this.depth;
@@ -133,7 +134,11 @@ export class Ride {
     }
     this.round = clamp((this.round || 0) + round * dt, 0, 5); // seconds spent going round it: the turn goes on tightening, so nobody is left circling
     const drive = I.steer * keen + (this.auto && !I.steer ? Math.sin(this.t * 0.45) * 0.1 : 0), k = this.dir * Math.max(0.3 + 0.48 * d + (into > 0 ? 0.08 : into < 0 ? -0.12 : 0), into > 0 && keen > 0.24 ? keen + 0.1 : 0);
-    this.yaw = toward(this.yaw, drift ? k : drive, 3.2, dt); this.head -= this.yaw * dt;
+    let bent = k; if (drift && this.lane && this.dir === this.lane.side) { // between rocks a drift lies along the way: left to itself it turns twice as tightly as the bend and meets the inner wall
+      const lx = this.lane.x - this.X[0], lz = this.lane.z - this.Z[0], need = -2 * this.speed * Math.sin(clamp(turn(Math.atan2(lx, lz) - this.head), -1.2, 1.2)) / Math.max(20, Math.hypot(lx, lz)) * this.dir;
+      bent = this.dir * (Math.abs(k) + (clamp(need, 0.06, 0.95) - Math.abs(k)) * 0.8);
+    }
+    this.yaw = toward(this.yaw, drift ? bent : drive, 3.2, dt); this.head -= this.yaw * dt;
     let sd = 38, ax = 0, az = 0; for (const o of this.avoid) { const ex = this.X[0] - o.x, ez = this.Z[0] - o.z, e = Math.max(4, Math.hypot(ex, ez)); if (e < 50) { ax += ex / e ** 4; az += ez / e ** 4; } sd = Math.min(sd, e); }
     if (sd < 38) { const a = turn(Math.atan2(ax, az) - this.head); if (Math.abs(a) < 2.4 || !this.shy) this.shy = Math.sign(a) || 1; this.head += Math.min(1, Math.abs(a)) * this.shy * (1 - sd / 38) * 3.6 * dt; } else this.shy = 0; // his worm will not cross the captured one
     // speed: a drift scrubs a little, a good release pays it back with interest
@@ -222,7 +227,8 @@ export class Ride {
     for (const o of this.obstacles) {
       const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz), ahead = dx * hx + dz * hz, across = dx * hz - dz * hx;
       if (d > o.r + 60) { o._hit = o._near = false; continue; }
-      if (d < o.r + 6 && !o._hit) { o._hit = true; this.speed = V * 0.4; this.boost = 0; this.shake = 1; this.bounce = (across > 0 ? -1 : 1) * 1.1; this.#burst(2, Math.sign(across) || 1, 70, 12); this.#jolt(0.45); this.emit("crash"); }
+      if (d < o.r + 6 && !o._hit && ahead < d * 0.62) { o._hit = true; this.speed = Math.min(this.speed, V * 0.72); this.boost = 0; this.shake = Math.max(this.shake, 0.6); this.bounce = (across > 0 ? -1 : 1) * 0.55; this.#burst(2, Math.sign(across) || 1, 40, 9); this.emit("graze"); } // its side scrapes along the rock: that costs speed, not the ride
+      else if (d < o.r + 6 && !o._hit) { o._hit = true; this.speed = V * 0.4; this.boost = 0; this.shake = 1; this.bounce = (across > 0 ? -1 : 1) * 1.1; this.#burst(2, Math.sign(across) || 1, 70, 12); this.#jolt(0.45); this.emit("crash"); }
       else if (!o._near && !o._hit && ahead <= 0 && d < o.r + 18) { o._near = true; this.shake = Math.max(this.shake, 0.25); const ux = -dx / d, uz = -dz / d; for (let i = 0; i < 40; i++) { const rx = o.x + ux * o.r + (Math.random() - 0.5) * 6, rz = o.z + uz * o.r + (Math.random() - 0.5) * 6; this.world.puff(rx, height(rx, rz) + 1 + Math.random() * 8, rz, ux * 4 + this.chain.VX[0] * 0.2, Math.random() * 2, uz * 4 + this.chain.VZ[0] * 0.2, 1.5 + Math.random() * 2, 1.8, 0.5); } }
     }
     if (this.bounce) { const s = this.bounce * 0.03; this.head += s; this.course += s; this.bounce = Math.abs(this.bounce) < 0.05 ? 0 : this.bounce * 0.93; } // slide off it
@@ -368,7 +374,7 @@ export class Ride {
   #camera(dt, cam, strain) {
     const d = this.driver, dz = this.wasDrift, F = frameOf();
     const go = (k, to, up, dn) => { this[k] = toward(this[k], to, to > this[k] ? up : dn, dt); return this[k]; };
-    const near = ease(go("close", dz ? 1 : 0, 6, 3)), far = ease(go("wide", dz ? (this.held > 1.5 && this.#behind() ? 0.42 : 0) : !this.calm && this.flare > 0 && this.letGo > 0.4 ? 1 : 0, dz ? 2 : 3.2, 1.7)); if (!dz && this.letGo > 0.4) this.flare = Math.max(0, (this.flare || 0) - dt); // his haul back up first, then the tail coming through
+    const near = ease(go("close", dz ? (this.narrows ? 0.36 : 1) : 0, 6, 3)), far = ease(go("wide", dz ? (this.held > 1.5 && this.#behind() ? 0.42 : 0) : !this.calm && this.flare > 0 && this.letGo > 0.4 ? 1 : 0, dz ? 2 : 3.2, 1.7)); if (!dz && this.letGo > 0.4) this.flare = Math.max(0, (this.flare || 0) - dt); // his haul back up first, then the tail coming through
     this.anchor ||= v3().copy(d.position);
     const narrow = clamp(1.7 - cam.aspect, 0, 0.9), B = this.boost * (dz ? 0 : 1), s = this.side;
     if (!this.camSet) { this.camHead = this.head; this.camY = null; this.swingSide = s; }

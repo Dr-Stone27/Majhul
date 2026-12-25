@@ -121,7 +121,12 @@ export const LINES = {
   northon: "That's north. Drift, and let go facing the ship.",
   letgo: "Let go.", longer: "Hold the drift longer.",
   raiders: ["Raiders behind you. Press S to shout, then drift.", "Raiders behind you. Tap Shout, then drift."],
-  rock: "Rock ahead. Shout, then drift with the bend.",
+  rock: "Rocks ahead. The way bends {side}.",
+  wait: "Not yet. Let go until the bend.",
+  brace: ["Now press S to shout.", "Now tap Shout."],
+  bend: ["Now steer {side} and hold Space.", "Now slide {side} and hold Drift."],
+  round: "Hold it round the bend.",
+  other_way: ["The other way. Steer {side}.", "The other way. Slide {side}."],
   through: "Stay between the walls.",
   beside: "Another rider is coming alongside.",
   charge: "It's coming from the {side}. Steer {away} and drift.",
@@ -135,6 +140,6 @@ export const GONE = "You lost one of your people.";
 export const SLIPPING = { child: "The child is slipping. Let go.", prophet: "The prophet is slipping. Let go." };
 export const LOSS = {
   prophet: "The prophet fell. Shout before you drift.", child: "The child fell. Shout before you drift.", overheld: "You held too long. Let go sooner.",
-  reached: "Raiders reached the prophet. Drift sooner.", crash: "You hit the rock. Drift with the bend.", struck: "The other worm struck you. Drift away sooner.",
+  reached: "Raiders reached the prophet. Drift sooner.", crash: "You hit the rock. Drift with the bend.", early: "You turned too soon. Wait for the bend.", wide: "Steering alone is too wide here. Drift round the bend.", struck: "The other worm struck you. Drift away sooner.",
   missed: "You missed the way through. Follow the bend.", storm: "You lost the drum. Steer toward its side."
 };

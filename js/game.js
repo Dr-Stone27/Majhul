@@ -100,8 +100,9 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   function buildPass(o) {
     let x = ride.X[0], z = ride.Z[0], h = ride.head, s = 0; const path = [], arc = o.radius * o.angle, len = o.lead + arc + o.out, step = 6;
     for (; s <= len; s += step) { path.push({ x, z, h, s }); if (s >= o.lead && s < o.lead + arc) h -= o.dir * step / o.radius; x += Math.sin(h) * step; z += Math.cos(h) * step; }
-    path.forEach((p, i) => { if (p.s < o.lead - 20 || i % 4) return; for (const k of [-1, 1]) { const n = i * 2 + k + 2, r = 12 + (n * 7) % 5, off = (o.wall + r) * k; addRock(p.x - Math.cos(p.h) * off, p.z + Math.sin(p.h) * off, r, 38 + (n * 13) % 46, n); } });
-    pass = { path, len, entry: path[Math.floor((o.lead - 20) / step)], exit: path.at(-1), inside: false, far: 0, start: G.dist };
+    // the outside of a bend stands closed: twice the rocks, broad ones and tall ones by turns, so from afar there is only one way to see
+    path.forEach((p, i) => { if (p.s < o.lead - 20 || i % 2) return; for (const k of [-1, 1]) { const bent = k === -o.dir && p.s >= o.lead - 14 && p.s < o.lead + arc + 14; if (i % 4 && !bent) continue; const n = bent ? i + 2 : i * 2 + k + 2, r = (bent ? 15 : 12) + (n * 7) % 5, off = (o.wall + r) * k; addRock(p.x - Math.cos(p.h) * off, p.z + Math.sin(p.h) * off, r, 38 + (n * 13) % 46, n); } });
+    pass = { path, len, step, entry: path[Math.floor((o.lead - 20) / step)], exit: path.at(-1), inside: false, at: 0, bend: o.lead, end: o.lead + arc, side: o.dir, drifted: 0, start: G.dist };
   }
   function buildShip(far = 380) {
     const h = omen?.userData.dir ?? ride.head, f = v(Math.sin(h), 0, Math.cos(h)), rt = v(-Math.cos(h), 0, Math.sin(h));
@@ -280,7 +281,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   const done = () => { line(); G.beat = null; G.i++; G.wait = 0; if (RIDES[G.n].beats[G.i]?.cp) mark(); }; // what is done stays done
   function lose(why) {
     if (G.state !== "ride" || G.lost) return;
-    G.lost = why; G.lostT = 0; line(LOSS[why]);
+    G.lost = why; G.lostT = 0; line(LOSS[why]); if (pass && G.beat?.until === "pass") { G.tries ||= {}; G.tries[G.i] = (G.tries[G.i] || 0) + 1; }
   }
   const bearing = (x, z) => wrap(Math.atan2(x - ride.X[0], z - ride.Z[0]) - ride.head); // positive is to the left
 
@@ -294,7 +295,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     if (!G.end && G.n === 5 && cables.length && cables.every(q => q.cut)) G.end = 0.001; // came back to a save made while it was falling
     if (G.end) { thumb(); return updateFall(dt); }
 
-    let text = "";
+    let text = ""; cue = "";
     if (G.song !== null) text = carryOn(dt);
     else if (!G.beat) {
       const b = data.beats[G.i];
@@ -307,7 +308,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
       if (b.say) {
         if (b.say === "north") text = facing(0.5) ? say(I.drift ? "letgo" : "northon") : say("north", sideName(-wrap(f.target - ride.head)));
         else if (b.say === "hard") text = say("hard", sideName(-wrap(f.target - ride.head)));
-        else if (b.say === "rock") text = pass?.inside ? say("through") : say("rock");
+        else if (b.say === "rock") text = guide(I, dt);
         else if (b.say === "beside") text = f.t < 5 ? say("beside") : "";
         else if (b.say === "ship") text = f.t < 9 || !cables.some(c => c.cut) ? say("ship") : "";
         else if (b.say === "drum") { const e = -wrap(f.target - ride.head); text = Math.abs(e) < 0.25 ? say("drumon") : say("drum", sideName(e)); }
@@ -321,7 +322,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
       else if (u === "pass") {
         const p = pass, near = q => Math.hypot(q.x - ride.X[0], q.z - ride.Z[0]);
         if (near(p.entry) < 45) p.inside = true;
-        let at = 0; p.path.forEach((q, i) => { if (near(q) < near(p.path[at])) at = i; });
+        let at = 0; p.path.forEach((q, i) => { if (near(q) < near(p.path[at])) at = i; }); p.at = at;
         if (p.inside && at >= p.path.length - 2) done(); // out from between the last rocks
         else if (G.dist - p.start > p.len * 1.5 + 60) lose("missed");
       }
@@ -344,9 +345,24 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     if (G.noteT > 0) text = G.note;
     if (I.drift && (ride.danger !== undefined ? ride.danger > 0.72 : ride.held > 2.9)) text = say("letgo");
     if (!G.lost) line(text);
-    const lesson = text && b && G.song === null ? b.say : ""; thumb(UI.drift, lesson === "lean" ? (I.steer ? "drift" : "steer") : lesson === "steer" || lesson === "shout" ? lesson : "");
+    const lesson = text && b && G.song === null ? b.say : ""; thumb(UI.drift, cue && text ? cue : lesson === "lean" ? (I.steer ? "drift" : "steer") : lesson === "steer" || lesson === "shout" ? lesson : "");
     drawSecond(dt); show(target());
   }
+  // between the rocks: which way, then shout, then drift, each said when it is time to do it
+  let cue = "";
+  function guide(I, dt) {
+    const p = pass; if (!p) return ""; const s = p.at * p.step, side = sideName(p.side), left = Math.abs(wrap(p.exit.h - ride.head)), held = ride.hook > 0 || ride.hookIn > 0;
+    if (I.drift && s > p.bend - 45) p.drifted += dt;
+    if (s < p.bend - 25) {
+      if (I.drift) return say("wait"); // turning now would only take you into the wall
+      if (s > p.bend - 80 && !held) { cue = "shout"; return say("brace"); }
+      return say("rock", side);
+    }
+    if (left < 0.2 || s > p.end + 6) return I.drift ? say("letgo") : say("through");
+    cue = "drift"; if (I.drift && ride.dir !== p.side) { cue = "steer"; return say("other_way", side); } return I.drift ? say("round") : say("bend", side);
+  }
+  // what went wrong between the rocks, so the next try is a better one
+  const rockLoss = () => { const p = pass; return !p || G.beat?.until !== "pass" ? "crash" : p.at * p.step < p.bend - 15 ? "early" : p.drifted < 0.5 ? "wide" : "crash"; };
   function status() {
     if (G.end) return hud(); // nothing over the picture while the ship comes down
     const beats = RIDES[G.n].beats, N = beats.length, left = G.raidersLeft;
@@ -360,12 +376,15 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     const ahead = (dir, d, up) => spotAt.set(ride.X[0] + Math.sin(dir) * d, ride.C0y + up, ride.Z[0] + Math.cos(dir) * d);
     if (u === "north") return omen ? spotAt.copy(omen.position).setY(omen.position.y + 118) : null;
     if (u === "leg") return ahead(G.f.target, 42, 9);
-    if (u === "pass" && pass && !pass.inside) return spotAt.set(pass.entry.x, height(pass.entry.x, pass.entry.z) + 16, pass.entry.z);
+    if (u === "pass" && pass) { const p = pass.inside ? wayOn(54) : pass.entry; return spotAt.set(p.x, height(p.x, p.z) + (pass.inside ? 10 : 16), p.z); } // it leads you round
     if (u === "cables") return ride.seek && spotAt.copy(ride.seek).setY(ride.seek.y + 15);
     return null;
   }
   // the cable to go for: the nearest, and it stays that one unless another is a good deal nearer, so the mark doesn't jump about
-  function pick() { let best = null, d = 1e9; if (!G.lost && !G.end) for (const c of cables) if (!c.cut) { const e = Math.hypot(c.b.x - ride.X[0], c.b.z - ride.Z[0]) - (c.b === ride.seek ? 30 : 0); if (e < d) { d = e; best = c.b; } } ride.seek = best; }
+  const lane = {}, wayOn = far => pass.path[Math.min(pass.path.length - 1, pass.at + Math.round(far / pass.step))];
+  function pick() { let best = null, d = 1e9; ride.narrows = !!pass && G.beat?.until === "pass"; ride.lane = ride.narrows && pass.inside ? Object.assign(lane, wayOn(40), { side: pass.side, out: Math.abs(wrap(pass.exit.h - ride.head)) < 0.2 || pass.at * pass.step > pass.end }) : null;
+    if (ride.narrows && pass.inside && (G.tries?.[G.i] || 0) >= 2) { ride.seek = wayOn(42); return; } // twice lost here: the worm answers the hands more tightly
+    if (!G.lost && !G.end) for (const c of cables) if (!c.cut) { const e = Math.hypot(c.b.x - ride.X[0], c.b.z - ride.Z[0]) - (c.b === ride.seek ? 30 : 0); if (e < d) { d = e; best = c.b; } } ride.seek = best; }
   const eye = v();
   function show(p) {
     if (!p) return pointer(); const w = $("#stage").clientWidth, h = $("#stage").clientHeight, m = 44; cam.updateMatrixWorld(); eye.copy(p).applyMatrix4(cam.matrixWorldInverse); const back = eye.z > -1;
@@ -404,7 +423,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   });
   listen("slipping", ({ kind }) => { G.note = SLIPPING[kind]; G.noteT = 1.6; });
   listen("overheld", () => lose("overheld"));
-  listen("crash", () => lose("crash"));
+  listen("graze"); listen("crash", () => lose(rockLoss()));
   listen("charge", ({ side = 1 }) => { G.chargeSide = side; G.chargeT = 2; });
   listen("struck", () => lose("struck"));
   listen("dodged", () => { G.chargeT = 0; if (met("dodge")) done(); });

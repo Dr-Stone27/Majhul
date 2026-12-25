@@ -28,7 +28,7 @@ export function edges(w, h) {
 export const canFill = iphone && !navigator.standalone && !matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
 // what the right thumb does at this moment, and which control the lesson is about
 export function thumb(label = "", teach = "") { const b = $("#b-hold"); if (b.textContent !== label) b.textContent = label; document.body.classList.toggle("still", !label); if (document.body.dataset.teach !== teach) document.body.dataset.teach = teach; }
-const BUZZ = { hooked: 35, leap: 35, cable: 60, crash: 140, struck: 140, lost: 90, reached: 90, thump: 10 }; // phones that can shake
+const BUZZ = { hooked: 35, leap: 35, cable: 60, crash: 140, graze: 50, struck: 140, lost: 90, reached: 90, thump: 10 }; // phones that can shake
 export const buzz = name => { if (BUZZ[name] && touch() && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(BUZZ[name]); } catch {} };
 export const button = (textContent, onclick, cls = "") => el("button", { type: "button", textContent, onclick, className: "btn " + cls });
 const link = (href, t) => el("a", { href, target: "_blank", rel: "noopener", textContent: t });
