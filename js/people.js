@@ -335,9 +335,11 @@ class Rope {
     const g = this.g = new THREE.BufferGeometry(); for (const [k, w] of [["position", 3], ["normal", 3], ["uv", 2]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * w), w).setUsage(THREE.DynamicDrawUsage)); g.setIndex(ix);
     this.mesh = mesh(g, ropeMat()); this.mesh.frustumCulled = false;
   }
+  // clear: how far a hanging hook reaches below its eye. still: how much of the wind it feels.
   // hook: where the hook's eye is held, or null when it hangs free. len: how much rope is out. ease: 0 slack to 1 bearing his weight. floor: height of the ground at x
-  update(dt, { hook, hand, len, load = 0, down, wind, floor, tail = 0.12, t = 0 }) {
-    const { p, o } = this, H = K * 3, far = hook ? Math.hypot(hook.x - p[0], hook.y - p[1], hook.z - p[2]) : 0;
+  update(dt, { hook, hand, len, load = 0, down, wind, floor, tail = 0.095, clear = 0, still = 1, t = 0 }) {
+    this.clear = clear; this.still = still; const { p, o } = this, H = K * 3; if (!dt && Math.hypot(hand.x - p[H], hand.y - p[H + 1], hand.z - p[H + 2]) > 0.01) dt = 1 / 60; // with motion turned down the clock stands still, but the hand may not
+    const far = hook ? Math.hypot(hook.x - p[0], hook.y - p[1], hook.z - p[2]) : 0;
     if (this.fresh || far > 1.2 || Math.hypot(hand.x - p[H], hand.y - p[H + 1], hand.z - p[H + 2]) > 1.2) { // start again: strung out, then left to settle
       const end = hook || _g.copy(hand).addScaledVector(down, len * 0.9);
       for (let i = 0; i < NP; i++) { const k = Math.min(1, i / K), b = Math.max(0, i - K) * tail; p[i * 3] = end.x + (hand.x - end.x) * k + down.x * b; p[i * 3 + 1] = end.y + (hand.y - end.y) * k + down.y * b - Math.sin(k * 3.14) * 0.1; p[i * 3 + 2] = end.z + (hand.z - end.z) * k + down.z * b - b * 0.3; }
@@ -349,18 +351,18 @@ class Rope {
     this.#draw();
   }
   #step(h, hook, hand, load, down, wind, floor, tail, t) {
-    const { p, o } = this, keep = Math.exp(-2.2 * h), hh = h * h, H = K * 3, blow = Math.min(5, wind.length()) / (wind.length() || 1);
+    const { p, o } = this, keep = Math.exp(-(this.still < 1 ? 10 : 2.2) * h), hh = h * h, H = K * 3, blow = Math.min(5, wind.length()) / (wind.length() || 1) * this.still;
     for (let i = 0; i < NP; i++) {
-      if (i === K || (i === 0 && hook)) continue; const q = i * 3, air = i > K ? 3.4 : i === 0 ? 0.25 : 1.1 * (1 - load), g = 9.8 * (i < K && i > 0 ? 1 - 0.8 * load : 1), w = 1 + 0.55 * Math.sin(t * 7.3 - i * 0.9 + this.seed);
+      if (i === K || (i === 0 && hook)) continue; const q = i * 3, air = i > K ? 1.7 : i === 0 ? 0.25 : 1.1 * (1 - load), g = 9.8 * (i < K && i > 0 ? 1 - 0.8 * load : 1), w = 1 + 0.55 * Math.sin(t * 7.3 - i * 0.9 + this.seed);
       for (let a = 0; a < 3; a++) { const c = p[q + a], d = a ? a === 1 ? down.y : down.z : down.x, u = a ? a === 1 ? wind.y : wind.z : wind.x; p[q + a] = c + (c - o[q + a]) * keep + (d * g + u * blow * air * w) * hh; o[q + a] = c; }
-      if (i > K) { const k = (i - K) / TAIL * hh; p[q] += Math.sin(t * 5.2 - i * 1.1 + this.seed) * 26 * k; p[q + 1] += Math.sin(t * 7.9 - i * 1.5 + this.seed) * 12 * k; }
+      if (i > K) { const k = (i - K) / TAIL * hh * tail / 0.095; p[q] += Math.sin(t * 5.2 - i * 1.1 + this.seed) * 26 * k; p[q + 1] += Math.sin(t * 7.9 - i * 1.5 + this.seed) * 12 * k; }
     }
     const main = this.len / K;
     for (let r = 0; r < 9; r++) {
       if (hook) { p[0] = hook.x; p[1] = hook.y; p[2] = hook.z; } p[H] = hand.x; p[H + 1] = hand.y; p[H + 2] = hand.z;
       for (let i = 0; i < NP - 1; i++) this.#tie(i, i + 1, i < K ? main : tail, hook, false);
       for (let i = 0; i < NP - 2; i++) if (i !== K - 1) this.#tie(i, i + 2, i < K ? main * 1.75 : tail * 1.3, hook, true); // it won't fold flat
-      for (let i = 0; i < NP; i++) { if (i === K || (i === 0 && hook)) continue; const q = i * 3, y = floor(p[q]) + THICK; if (p[q + 1] < y) { p[q + 1] = y; o[q] += (p[q] - o[q]) * 0.3; o[q + 2] += (p[q + 2] - o[q + 2]) * 0.3; o[q + 1] = y; } }
+      for (let i = 0; i < NP; i++) { if (i === K || (i === 0 && hook)) continue; const q = i * 3, y = floor(p[q]) + THICK + (i ? 0 : this.clear); if (p[q + 1] < y) { p[q + 1] = y; o[q] += (p[q] - o[q]) * 0.3; o[q + 2] += (p[q + 2] - o[q + 2]) * 0.3; o[q + 1] = y; } }
     }
   }
   #tie(i, j, rest, hook, apart) {
@@ -407,12 +409,12 @@ function driver_() {
         hy.copy(ha).sub(a).normalize(); hz.set(-a.x / 7, -1, 0).normalize(); hy.addScaledVector(hz, -0.16).normalize(); hz.addScaledVector(hy, -hz.dot(hy)).normalize(); hx.crossVectors(hy, hz); h.quaternion.setFromRotationMatrix(basis.makeBasis(hx, hy, hz));
         eye.copy(a).addScaledVector(hy, SHANK).addScaledVector(hz, -BEND - 0.02); h.position.copy(eye);
         const n = eye.distanceTo(ha), straight = ease((J[SHOULDERS[i]].distanceTo(ha) / ARM[i] - 0.8) / 0.17) * (rig.lean ? 1 : 0.4); /* only a lean draws a rope tight */ rig.load[i] += (straight - rig.load[i]) * (dt ? 1 - Math.exp(-dt * 9) : 1); const q = rig.load[i];
-        r.update(dt, { hook: eye, hand: ha, len: n * (1.08 - 0.071 * q), load: q, down: low, wind: G.wind, floor: x => a.y * (x / a.x) * (x / a.x), t });
+        r.update(dt, { hook: eye, hand: ha, len: n * (1.08 - 0.075 * q), load: q, down: low, wind: G.wind, floor: x => a.y * (x / a.x) * (x / a.x), t });
         return;
       }
-      if (how === "cast") { eye.copy(ha).addScaledVector(rig.dir, rig.out); r.update(dt, { hook: eye, hand: ha, len: rig.out * 1.12, down: low, wind: G.wind, floor: () => -9, t }); }
-      else r.update(dt, { hook: null, hand: hold, len: how === "loose" ? 1.5 : 0.3, down: low, wind: G.wind, floor: how === "loose" ? () => -9 : () => 0.03, tail: how === "loose" ? 0.12 : 0.045, t });
-      r.at(0, eye); r.at(1, hy).sub(eye); if (how === "cast") hy.copy(rig.dir).negate(); if (hy.lengthSq() < 1e-8) hy.copy(low).negate(); hy.normalize(); hz.set(0, 0, 1).addScaledVector(hy, -hy.z); if (hz.lengthSq() < 0.05) hz.set(0, -1, 0).addScaledVector(hy, hy.y); hz.normalize(); hx.crossVectors(hy, hz);
+      if (how === "cast") { eye.copy(ha).addScaledVector(rig.dir, rig.out); r.update(dt, { hook: eye, hand: ha, len: rig.out * 1.12, down: low, wind: G.wind, floor: () => -9, tail: 0.05, t }); }
+      else r.update(dt, { hook: null, hand: hold, len: how === "loose" ? 1.5 : 0.3, down: low, wind: G.wind, floor: how === "loose" ? () => -9 : () => 0.03, tail: how === "loose" ? 0.095 : 0.008, clear: how === "loose" ? 0 : 0.46, still: how === "loose" ? 1 : 0.18, t });
+      r.at(0, eye); r.at(1, hy).sub(eye); if (how === "cast") hy.copy(rig.dir).negate(); if (hy.lengthSq() < 1e-8) hy.copy(low).negate(); hy.normalize(); if (how === "carry") hy.multiplyScalar(0.3).sub(low).normalize(); // a heavy hook hangs straight down hz.set(0, 0, 1).addScaledVector(hy, -hy.z); if (hz.lengthSq() < 0.05) hz.set(0, -1, 0).addScaledVector(hy, hy.y); hz.normalize(); hx.crossVectors(hy, hz);
       h.position.copy(eye); h.quaternion.setFromRotationMatrix(basis.makeBasis(hx, hy, hz)); coils[i].position.copy(hold).add(hx.set(sgn * 0.01, 0.03, 0)); coils[i].quaternion.setFromUnitVectors(UP, hy.lerp(low.clone().negate(), 0.7).normalize());
     });
   };

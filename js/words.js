@@ -5,7 +5,7 @@ export const CAST = [
     "The rider's own people kneel to hold on. Raiders stand. You can tell them apart by posture before you can see colour.",
     "Indigo belongs to the child alone, because the child tells the story."] },
   { id: "driver", name: "The rider", line: "You. Nobody asks your name until the end.", facts: [
-    "Leans back against two long hooks, feet wide.",
+    "Leans back on two hooked ropes, feet wide.",
     "A dark, strapped desert suit, hooded, face covered. The cape streams sideways in a drift.",
     "Across their back, the stake that calls the worm.",
     "No rank and no ornament.",
