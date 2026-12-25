@@ -165,7 +165,7 @@ export class Ride {
     for (const p of this.people) if (p.state === "on" && (p.kind === "prophet" || p.kind === "child") && this.hook <= 0) this.#throw(p);
   }
   // sand torn up at the tail: the sign that the swing has arrived
-  #crack(k) { const F = frameOf(), c = this.chain, n = Math.round((this.world.few ? 28 : 60) * k);
+  #crack(k) { const F = frameOf(), c = this.chain, n = Math.round((60 * Math.max(0.45, this.world.spray)) * k);
     for (let i = 0; i < n; i++) { const s = 110 + Math.random() * 68; c.frame(s, F); const out = Math.sign(c.at(c.slip, s)) || this.dir, x = F.p.x + F.b.x * out * (3 + Math.random() * 3), z = F.p.z + F.b.z * out * (3 + Math.random() * 3); this.world.puff(x, height(x, z) + 1, z, F.b.x * out * (6 + Math.random() * 12), 8 + Math.random() * 14, F.b.z * out * (6 + Math.random() * 12), 3 + Math.random() * 3, 1.4 + Math.random(), 0.55); } }
   // is there something down the body the swing is meant to hit? Then the drift has to show it
   #behind() { return this.people.some(p => p.kind === "raider" && p.state === "on" && p.s < 130) || (this.cables || []).some(k => !k.cut && Math.hypot(k.b.x - this.X[0], k.b.z - this.Z[0]) < 90); }

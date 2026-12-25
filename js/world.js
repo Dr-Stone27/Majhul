@@ -59,17 +59,23 @@ float dune(vec2 p,float L,float A,vec2 d,float s){
 float H(vec2 p){return dune(p,260.,30.,W1,3.)+dune(p,78.,5.,W2,17.)+(vn(p/35.)-.5)*1.6;}
 `;
 
-// what a surface's colours are made from. In the light picture it has the cheap noise and not the height of the dunes, which is worked out at the corners instead
+// what a surface's colours are made from. The quick kind has the cheap noise and not the height of the dunes, which is worked out at the corners instead
 const GLSL_QUICK = `
 uniform sampler2D uNoise8;
 const vec2 W1=vec2(${WIND.x.toFixed(6)},${WIND.y.toFixed(6)});
 vec4 vn4(vec2 p){vec2 i=floor(p),f=p-i;return texture2D(uNoise8,(i+f*f*f*(f*(f*6.-15.)+10.)+.5)/256.);}
 float vn(vec2 p){return vn4(p).r;}
 `;
-export const glslColour = () => level.lite ? GLSL_QUICK : GLSL_H;
+// The full kind, for what is drawn at every point: the exact noise for the height of the dunes, and for everything else the quick table, which gives the same
+// value for one read instead of four. Always from its sharpest copy, so it can be asked for inside an if.
+export const GLSL_FULL = GLSL_H.replace(/\bvn\(/g, "vx(") + `
+uniform sampler2D uNoise8;
+float vn(vec2 p){vec2 i=floor(p),f=p-i;return textureLod(uNoise8,(i+f*f*f*(f*(f*6.-15.)+10.)+.5)/256.,0.).r;}
+`;
+export const glslColour = full => full ? GLSL_FULL : GLSL_QUICK;
 export const noises = () => ({ uNoise: { value: noiseTex }, uNoise8: { value: noise8 } });
 
-// The light picture's far dunes. Their slopes are drawn into a map of the land round the camera, a strip at a time, a second or so before
+// The quick sand's far dunes. Their slopes are drawn into a map of the land round the camera, a strip at a time, a second or so before
 // they are needed, and each pixel then reads its slope from there. Without it the crests go soft where the mesh is coarse.
 function landMap() {
   const RES = 512, CELL = 3, SIZE = RES * CELL, ROWS = 12, target = () => new THREE.WebGLRenderTarget(RES, RES, { type: THREE.HalfFloatType, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter });
@@ -95,7 +101,6 @@ export const SUN = new THREE.Vector3(-0.78, 0.36, -0.42).normalize();
 const HAZE = new THREE.Color("#dcc6a0");
 
 export function buildWorld(scene) {
-  const lite = level.lite;
   scene.fog = new THREE.FogExp2(HAZE, 0.00115);
 
   // sky
@@ -136,13 +141,13 @@ export function buildWorld(scene) {
 
   // light
   const sun = new THREE.DirectionalLight("#ffdcae", 3.6);
-  sun.castShadow = true; sun.shadow.mapSize.setScalar(lite ? 1024 : Math.min(innerWidth, innerHeight) < 600 ? 1024 : 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = lite ? 0.12 : 0.06;
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(level.shadow); sun.shadow.bias = -0.0006; sun.shadow.normalBias = level.taps ? 0.06 : 0.12;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight("#d9d3c2", "#a8703f", 1.15); scene.add(hemi);
 
   // sand: nested square tiles, each twice as coarse as the one inside it. Every tile sits on a lattice
   // fixed to the ground and blends into the next one at its rim, so dunes never change shape as you move.
-  const small = lite || Math.min(innerWidth, innerHeight) < 600, CELLS = lite ? 48 : small ? 80 : 160, LEVELS = small ? 10 : 8, S0 = lite ? 0.35 : 0.25, uC = { value: new THREE.Vector2() };
+  const CELLS = level.cells, LEVELS = CELLS < 100 ? 10 : 8, S0 = CELLS < 60 ? 0.35 : 0.25, uC = { value: new THREE.Vector2() };
   const tile = hole => {
     const n = CELLS + 1, h = CELLS / 2, p = new Float32Array(n * n * 3), nn = new Float32Array(n * n * 3), ix = [];
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -154,22 +159,22 @@ export function buildWorld(scene) {
   };
   const sandMat = solid({ roughness: 1, metalness: 0 });
   const C = h => ({ value: new THREE.Color(h) });
-  const swell = buildSwell(height, small, lite);
-  const land = lite && landMap(), seat = new THREE.Vector3();
-  if (lite) { // the sky goes last, so it is only drawn where nothing stands in front of it. Something still has to come first and draw the raised sand
+  const swell = buildSwell(height, level.relief);
+  const land = !level.sand && landMap(), seat = new THREE.Vector3();
+  if (!level.sand) { // the sky goes last, so it is only drawn where nothing stands in front of it. Something still has to come first and draw the raised sand
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3));
     const first = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })); first.frustumCulled = false; first.renderOrder = -20; first.onBeforeRender = (r, _, c) => { swell.draw(r); land.draw(r, c.getWorldPosition(seat)); }; scene.add(first);
     sky.renderOrder = 1; sky.material.transparent = true; sky.material.blending = THREE.NoBlending; for (const m of moons.children) m.renderOrder = 2;
   } else sky.onBeforeRender = renderer => swell.draw(renderer);
-  sandMat.onBeforeCompile = lite ? lightSand : s => {
-    Object.assign(s.uniforms, swell.uniforms, { uC, uNoise: { value: noiseTex }, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f") });
+  sandMat.onBeforeCompile = !level.sand ? lightSand : s => {
+    Object.assign(s.uniforms, swell.uniforms, noises(), { uC, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f") });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + GLSL_SWELL + "varying vec3 vWP;uniform vec2 uC;")
       .replace("#include <begin_vertex>", `vec3 transformed=position;
         vec2 ax=modelMatrix[0].xz,az=modelMatrix[2].xz,rel=uC-modelMatrix[3].xz;vec2 dd=abs(position.xz-vec2(dot(rel,ax),dot(rel,az))/dot(ax,ax));
         transformed.xz-=fract(position.xz*.5)*2.*clamp((max(dd.x,dd.y)-${(CELLS * 0.36).toFixed(1)})/${(CELLS * 0.1).toFixed(1)},0.,1.);
         vec2 wxz=(modelMatrix*vec4(transformed,1.)).xz;
         transformed.y=H(wxz)+swellH(wxz,swellAt(wxz),1.-smoothstep(35.,95.,distance(wxz,uC)));vWP=vec3(wxz.x,transformed.y,wxz.y);`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_H + GLSL_SWELL + "varying vec3 vWP;uniform vec3 cA,cB,cLee,cHide;uniform vec2 uC;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_FULL + GLSL_SWELL + "varying vec3 vWP;uniform vec3 cA,cB,cLee,cHide;uniform vec2 uC;")
       .replace("#include <color_fragment>", `
         vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);
         float e=max(.12,dist*.0018);float h0=H(wp);
@@ -197,8 +202,8 @@ export function buildWorld(scene) {
         col=mix(col,cLee,lee*.55*(1.-.7*churn));
         col*=1.+rp*.07*near*(1.-lee)*calm;
         // where the lee face is too steep to hold, sand has run down it in tongues
-        vec2 dn=vec2(dot(wp,vec2(-W1.y,W1.x)),dot(wp,W1));float run=vn(vec2(dn.x*.55+vn(wp/6.)*1.5,dn.y*.07))*.6+vn(vec2(dn.x*1.7,dn.y*.12+4.))*.4;
-        col*=1.+(run-.5)*.2*lee*(1.-smoothstep(60.,260.,dist))*calm;
+        if(lee>.001){vec2 dn=vec2(dot(wp,vec2(-W1.y,W1.x)),dot(wp,W1));float run=vn(vec2(dn.x*.55+vn(wp/6.)*1.5,dn.y*.07))*.6+vn(vec2(dn.x*1.7,dn.y*.12+4.))*.4;
+        col*=1.+(run-.5)*.2*lee*(1.-smoothstep(60.,260.,dist))*calm;}
         float px=length(fwidth(wp));
         col*=.965+.07*mix(.5,1.,1.-smoothstep(.012,.05,px))*fract(sin(dot(floor(wp*38.),vec2(12.9898,78.233)))*43758.5453)*near;
         wn.xz+=W1*sin(ph)*clear1*comb*.1*near*(1.-lee)*calm;
@@ -222,7 +227,7 @@ export function buildWorld(scene) {
 `)
       .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
   };
-  // The light picture's sand. The shape, the slope, the patches of colour and the slow bends in the ripples are worked out at the corners of
+  // The quick sand, for levels 1 and 2. The shape, the slope, the patches of colour and the slow bends in the ripples are worked out at the corners of
   // the mesh. That leaves each pixel the ripples themselves, the raised sand by the worm, and one shadow: three or four reads instead of 145.
   function lightSand(s) {
     Object.assign(s.uniforms, swell.uniforms, land.uniforms, noises(), { uC, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f") });
@@ -236,7 +241,7 @@ export function buildWorld(scene) {
         vec4 sw=swellAt(wxz);vTorn=sw.g;
         transformed.y=h0+swellH(wxz,sw,1.-smoothstep(35.,95.,distance(wxz,uC)));vWP=vec3(wxz.x,transformed.y,wxz.y);
         vK=vec4(vn(wxz/47.)*.7+vn(wxz/9.)*.3,vn(wxz/6.5)*9.+vn(wxz/19.)*14.,vn(wxz/5.)*13.,mix(.28,1.15,smoothstep(.22,.68,vn(wxz/17.+3.)*.65+vn(wxz/5.3+8.)*.35)));`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + "uniform sampler2D uSwN,uLand;uniform vec3 uWN,uLandAt;uniform float uSwOn;varying vec3 vWP;varying vec2 vSl;varying vec4 vK;varying float vTorn;uniform vec3 cA,cB,cLee,cHide;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(false) + "uniform sampler2D uSwN,uLand;uniform vec3 uWN,uLandAt;uniform float uSwOn;varying vec3 vWP;varying vec2 vSl;varying vec4 vK;varying float vTorn;uniform vec3 cA,cB,cLee,cHide;")
       .replace("#include <color_fragment>", `
         vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);
         vec2 la=(wp-uLandAt.xy)*uLandAt.z,sl=mix(vSl,texture2D(uLand,la+.5).rg,smoothstep(25.,70.,dist)*(1.-smoothstep(.44,.49,max(abs(la.x),abs(la.y)))));
@@ -280,7 +285,7 @@ export function buildWorld(scene) {
   churned.onBeforeCompile = s => {
     Object.assign(s.uniforms, noises(), { cA: C("#bd8a5a"), cB: C("#d5b083") });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP=position;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + "varying vec3 vWP;uniform vec3 cA,cB;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(level.sand) + "varying vec3 vWP;uniform vec3 cA,cB;")
       .replace("#include <color_fragment>", "vec2 wp=vWP.xz;float cl=vn(wp/1.7)*.5+vn(wp/.6)*.3+vn(wp/5.)*.2;diffuseColor.rgb=mix(cA,cB,vn(wp/47.)*.7+vn(wp/9.)*.3)*(.82+.26*cl);diffuseColor.a=vColor.a*smoothstep(0.,.35,vColor.a+cl*.5-.3);");
   };
 
@@ -290,7 +295,7 @@ export function buildWorld(scene) {
     Object.assign(s.uniforms, noises());
     s.vertexShader = s.vertexShader.replace("#include <fog_vertex>", "vFogDepth=-mvPosition.z*.74;").replace("#include <common>", "#include <common>\nvarying vec3 vR;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvR=position;");
     // beds lie flat and joints run straight down, as in the near rocks
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + `varying vec3 vR;
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(level.stone) + `varying vec3 vR;
       float bd(float y){return smoothstep(.36,.6,vn(vec2(y*.075,7.)))*.65+smoothstep(.4,.6,vn(vec2(y*.27,13.)))*.35;}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         float yy=vR.y+vn(vR.xz*.02)*9.,b0=bd(yy),g0=bd(yy+1.6)-b0;
@@ -300,7 +305,7 @@ export function buildWorld(scene) {
         diffuseColor.rgb*=.92+.18*vn(vec2(jq.x*9.,vR.y*.11));`);
   };
   for (let k = 0; k < 20; k++) {
-    const R = 60 + rng() * 120, HH = 90 + rng() * 150, geo = new THREE.CylinderGeometry(R * 0.72, R, HH, lite ? 34 : small ? 60 : 88, lite ? 14 : small ? 22 : 30);
+    const R = 60 + rng() * 120, HH = 90 + rng() * 150, geo = new THREE.CylinderGeometry(R * 0.72, R, HH, ...level.rock);
     const p = geo.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(), sx = rng() * 90;
     const sq = 0.55 + rng() * 0.6;
     for (let i = 0; i < p.count; i++) {
@@ -338,22 +343,22 @@ export function buildWorld(scene) {
     }
   }
   const puffs = new THREE.DataTexture(cv, Q * 2, Q * 2); puffs.magFilter = puffs.minFilter = THREE.LinearFilter; puffs.needsUpdate = true;
-  const M = lite ? 700 : small ? 1500 : 3200, dp = new Float32Array(M * 3).fill(-9999), dv = new Float32Array(M * 3), dl = new Float32Array(M), ds = new Float32Array(M), da = new Float32Array(M), dm = new Float32Array(M), dw = new Float32Array(M);
+  const M = level.dust, dp = new Float32Array(M * 3).fill(-9999), dv = new Float32Array(M * 3), dl = new Float32Array(M), ds = new Float32Array(M), da = new Float32Array(M), dm = new Float32Array(M), dw = new Float32Array(M);
   const dg = new THREE.BufferGeometry();
   dg.setAttribute("position", new THREE.BufferAttribute(dp, 3)); dg.setAttribute("size", new THREE.BufferAttribute(ds, 1)); dg.setAttribute("alpha", new THREE.BufferAttribute(da, 1)); dg.setAttribute("shape", new THREE.BufferAttribute(new Float32Array(M).map((_, i) => i % 8 + rng() * 0.5), 1));
   const dustMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms: { seeA: { value: new THREE.Vector3() }, seeB: { value: new THREE.Vector3() }, see: { value: 0 }, seeR: { value: new THREE.Vector3(5, 17, 0) }, map: { value: puffs }, c: C("#ecc48c"), dark: C("#a06c3c"), haze: { value: HAZE.clone() }, scale: { value: 800 }, fogD: { value: 0.00115 } },
     // the sprite is pulled towards the eye by part of its own size, so the ground doesn't slice it
-    vertexShader: "attribute float size,alpha,shape;varying float a,f;varying vec4 turn;varying vec2 cell;uniform vec3 seeA,seeB,seeR;uniform float see,scale,fogD;float off(vec3 p,vec3 t){vec3 d=t-cameraPosition;float q=dot(p-cameraPosition,d)/dot(d,d),k=clamp(q,0.,1.);return length(p-cameraPosition-d*k)+seeR.z*smoothstep(.95,1.3,q);}void main(){float q0=floor(shape),h0=mod(q0,4.),t0=(fract(shape*7.31)-.5)*1.3,cs=cos(t0)*1.1,sn=sin(t0)*1.1,fx=q0>3.5?-1.:1.;turn=vec4(fx*cs,-fx*sn,-sn,-cs);cell=vec2(mod(h0,2.),floor(h0/2.));vec4 m=modelViewMatrix*vec4(position,1.);float z=max(1.,-m.z);gl_PointSize=min(" + (lite ? "420." : "900.") + ",size*1.18*scale/z);a=alpha*smoothstep(1.5,9.,-m.z);f=1.-exp(-pow(-m.z*fogD,2.));a*=mix(1.,.12+.88*smoothstep(seeR.x,seeR.y,min(off(position,seeA),off(position,seeB))),see);m.xyz*=1.-min(.35,size*.3/z);gl_Position=projectionMatrix*m;}",
+    vertexShader: "attribute float size,alpha,shape;varying float a,f;varying vec4 turn;varying vec2 cell;uniform vec3 seeA,seeB,seeR;uniform float see,scale,fogD;float off(vec3 p,vec3 t){vec3 d=t-cameraPosition;float q=dot(p-cameraPosition,d)/dot(d,d),k=clamp(q,0.,1.);return length(p-cameraPosition-d*k)+seeR.z*smoothstep(.95,1.3,q);}void main(){float q0=floor(shape),h0=mod(q0,4.),t0=(fract(shape*7.31)-.5)*1.3,cs=cos(t0)*1.1,sn=sin(t0)*1.1,fx=q0>3.5?-1.:1.;turn=vec4(fx*cs,-fx*sn,-sn,-cs);cell=vec2(mod(h0,2.),floor(h0/2.));vec4 m=modelViewMatrix*vec4(position,1.);float z=max(1.,-m.z);gl_PointSize=min(" + (level.n < 2 ? "420." : "900.") + ",size*1.18*scale/z);a=alpha*smoothstep(1.5,9.,-m.z);f=1.-exp(-pow(-m.z*fogD,2.));a*=mix(1.,.12+.88*smoothstep(seeR.x,seeR.y,min(off(position,seeA),off(position,seeB))),see);m.xyz*=1.-min(.35,size*.3/z);gl_Position=projectionMatrix*m;}",
     fragmentShader: "varying float a,f;varying vec4 turn;varying vec2 cell;uniform sampler2D map;uniform vec3 c,dark,haze;void main(){vec2 p=gl_PointCoord-.5;p=vec2(dot(turn.xy,p),dot(turn.zw,p));p=clamp(p+.5,.008,.992);vec4 t=texture2D(map,(p+cell)*.5);float k=t.a*a;if(k<.004)discard;gl_FragColor=vec4(mix(mix(dark,c,t.r),haze,f),k);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}"
   });
   const dust = new THREE.Points(dg, dustMat); dust.frustumCulled = false; dust.renderOrder = 5; scene.add(dust);
   let di = 0;
-  const air = buildSky({ scene, sun, hemi, sky, moons, dust: dustMat, SUN, WIND, few: small, lite });
+  const air = buildSky({ scene, sun, hemi, sky, moons, dust: dustMat, SUN, WIND, streaks: level.streaks });
 
   return {
-    sand, sun, dustMat, churned, few: small, lite, spray: lite ? 0.3 : small ? 0.45 : 1, // spray: how much loose sand is thrown up
-    bodies: [], // worms in the sand: { frame, length, R, slipAt(s), on }. The land swells round them.
+    sand, sun, dustMat, churned, spray: level.spray, // how much loose sand is thrown up. air() turns it down
+    rich: level.n > 3, bodies: [], // worms in the sand: { frame, length, R, slipAt(s), on }. The land swells round them.
     storm: 0, mood: air.mood, // see BUILD.md
     swell: swell.at, swellUniforms: swell.uniforms,
     puff(x, y, z, vx, vy, vz, size, life, alpha) {
@@ -361,6 +366,7 @@ export function buildWorld(scene) {
       dw[i] = Math.max(0, swell.at(x, z)); // born on the raised sand, not under it
       dp.set([x, y + dw[i], z], i * 3); dv.set([vx, vy, vz], i * 3); dl[i] = dm[i] = life; ds[i] = size; da[i] = 0; dust.userData[i] = alpha;
     },
+    air(k) { this.spray = level.spray * k; air.thin(k); }, // 1: all the dust and streaming sand this level has
     clearDust() { dl.fill(0); da.fill(0); },
     update(dt, cam, focus, view) {
       sky.position.copy(cam.position); moons.position.copy(cam.position);

@@ -29,7 +29,7 @@ const BUMP = `
 const GRAIN = `uniform sampler2D grain;
   vec2 grainAt(vec2 q){return texture2D(grain,q).rg;}` + BUMP;
 function wear(m, atlas) {
-  if (level.lite) { // one read of the weave, on the side that faces the most, instead of three
+  if (!level.people) { // one read of the weave, on the side that faces the most, instead of three
     m.onBeforeCompile = s => {
       s.uniforms.grain = { value: weaveTex }; s.uniforms.faces = { value: atlas };
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt,vQ;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=uv;vec3 aw=abs(normal);vQ=(aw.y>max(aw.x,aw.z)?position.xz:vec2(position.x+position.z,position.y))*mix(7.,4.2,step(.65,uv.x));");
@@ -57,7 +57,7 @@ function wear(m, atlas) {
   return m;
 }
 export function loadPeople() {
-  return loading ||= Promise.all([new GLTFLoader().loadAsync(new URL(level.lite ? "../assets/people_lite.glb" : "../assets/people.glb", import.meta.url).href), load("people.webp"), load("weave.webp")]).then(([g, atlas, grain]) => {
+  return loading ||= Promise.all([new GLTFLoader().loadAsync(new URL(!level.people ? "../assets/people_lite.glb" : "../assets/people.glb", import.meta.url).href), load("people.webp"), load("weave.webp")]).then(([g, atlas, grain]) => {
     atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4; weaveTex = grain; grain.wrapS = grain.wrapT = THREE.RepeatWrapping; grain.anisotropy = 4;
     skin = wear(solid({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas);
     skin2 = wear(solid({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), atlas); skin2.color.setRGB(0.86, 0.83, 0.8); // the second of the crew, a shade darker
@@ -327,7 +327,7 @@ const coiled = () => mergeGeometries([0, 1, 2, 3].map(i => { const p = [], w = 0
 
 // A rope with weight. Its points hang between the hook (point 0) and the hand (point K), with a loose end past the hand.
 // Everything is in the rider's own space, so it swings with him and lies on the hide he stands on.
-const K = 12, TAIL = 6, NP = K + TAIL + 1, SUB = 2, RINGS = (NP - 1) * SUB + 1, ROUND = level.lite ? 5 : 7, THICK = 0.0145;
+const K = 12, TAIL = 6, NP = K + TAIL + 1, SUB = 2, RINGS = (NP - 1) * SUB + 1, ROUND = level.n > 1 ? 7 : 5, THICK = 0.0145;
 class Rope {
   constructor(seed) {
     this.seed = seed; this.p = new Float64Array(NP * 3); this.o = new Float64Array(NP * 3); this.len = 0; this.fresh = true;

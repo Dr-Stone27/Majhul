@@ -1,15 +1,22 @@
-// Which picture can this device draw? It is timed, never guessed from the phone's name.
-//   full:  computers, iPhones and strong Androids. Nothing about it changes here.
-//   light: the same desert, ride and people, drawn for about a tenth of the work (see BUILD.md).
-// First a small sum on the graphics chip, before anything has loaded, picks one of the two. Then, once the desert
-// is standing, measure() times the real thing and settles how sharp it is and how many times a second it is drawn.
+// Which picture can this device draw? It is timed, never guessed from the phone's name. There are four levels:
+//   1: weaker phones. The same desert, ride and people, with nearly every sum moved off the pixels.
+//   2: middling phones. Adds what turned out to be almost free: the full worm and people, real light on cloth and sand, soft shadows, more dust.
+//   3: strong phones and most laptops. Adds the full hide and rock, worked out at every point, and sharper shadows.
+//   4: the strongest. Adds the full sand, a finer ground on a big screen, and all the dust.
+// First a small sum on the graphics chip, before anything has loaded, says how fast it is, and budget() picks the highest level that fits
+// this chip and this screen. Once the desert stands, main.js times the real thing and corrects it. Sharpness, dust and shadows then move while you play (pace.js).
 import * as THREE from "three";
+import { budget, marks, REFERENCE } from "./pace.js";
 
-export const LIMIT = 0.3; // see probe()
-export const level = { lite: false, score: 0, chip: "", why: "" };
-const asked = new URLSearchParams(location.search).get("picture"), KEEP = "majhul-picture";
-// This device was too slow for the full picture: give it the light one for the next two weeks. False if the browser won't keep notes.
-export const remember = () => { try { localStorage.setItem(KEEP, String(Date.now())); return !!localStorage.getItem(KEEP); } catch { return false; } };
+const small = Math.min(innerWidth, innerHeight) < 600; // a phone, held either way
+// cells, rock: how finely the ground and the far rock are cut. dust: how many puffs there can be. spray: how fast they are thrown. streaks: sand streaming past in the storm.
+const LEVELS = [null,
+  { sheen: false, taps: false, sand: false, hide: false, worm: false, people: false, stone: false, relief: false, shadow: 1024, cells: 48, rock: [34, 14], dust: 700, spray: 0.3, streaks: 800 },
+  { sheen: true, taps: true, sand: false, hide: false, worm: true, people: true, stone: false, relief: true, shadow: 1024, cells: 80, rock: [60, 22], dust: 1500, spray: 0.45, streaks: 1600 },
+  { sheen: true, taps: true, sand: false, hide: true, worm: true, people: true, stone: true, relief: true, shadow: 2048, cells: 80, rock: [60, 22], dust: 2200, spray: 0.7, streaks: 2600 },
+  { sheen: true, taps: true, sand: true, hide: true, worm: true, people: true, stone: true, relief: true, shadow: 2048, cells: small ? 80 : 160, rock: small ? [60, 22] : [88, 30], dust: 3200, spray: 1, streaks: 4200 }
+];
+export const level = { n: 0, score: 0, chip: "", why: "" };
 
 // How many milliseconds the chip takes over 65,536 points of the kind of sum the sand is made of. A MacBook's M4 Pro: 0.03. An iPhone of the last few years: up to about 0.25.
 function probe() {
@@ -37,14 +44,18 @@ function probe() {
   level.score = best; gl.getExtension("WEBGL_lose_context")?.loseContext();
 }
 
+// What this device turned out to manage, kept for two weeks: slow, how many times slower than the Mac in pace.js, and cap, the highest level it keeps up with.
+const KEEP = "majhul-level", asked = new URLSearchParams(location.search).get("picture");
+const kept = () => { try { const o = JSON.parse(localStorage.getItem(KEEP)); return o && Date.now() - o.at < 14 * 864e5 ? o : null; } catch { return null; } };
+export const note = o => { if (asked) return false; try { localStorage.setItem(KEEP, JSON.stringify({ cap: 4, ...kept(), ...o, at: Date.now() })); return !!localStorage.getItem(KEEP); } catch { return false; } }; // false if the browser won't keep notes
 export function choose() {
-  try { probe(); } catch (e) { console.warn("picture", e); }
-  let kept = 0; try { kept = Date.now() - +localStorage.getItem(KEEP) < 14 * 864e5; } catch {}
-  const set = (lite, why) => { level.lite = lite; level.why = why; };
-  if (asked === "light" || asked === "full") set(asked === "light", "asked for");
-  else if (kept) set(true, "the full picture was too slow here before");
-  else set(level.score > LIMIT, "timed"); // no score at all: leave it to measure()
-  if (level.lite) { oneTap(); paler(); }
+  const k = kept(), set = (n, why) => { level.n = n; level.why = why; };
+  if (!k || asked || /[?&]speed/.test(location.search)) try { probe(); } catch (e) { console.warn("picture", e); }
+  level.slow = k?.slow || (level.score || 0.12) / REFERENCE; // no score at all: a guess in the middle, and main.js corrects it
+  const n = { light: 1, full: 4 }[asked] || Math.floor(+asked);
+  if (n >= 1 && n <= 4) set(n, "asked for"); else set(Math.min(k?.cap || 4, budget(level.slow, marks(innerWidth, innerHeight, devicePixelRatio))), k ? "from last time" : "timed");
+  Object.assign(level, LEVELS[level.n]);
+  if (!level.taps) oneTap(); if (!level.sheen) paler();
   return level;
 }
 // shadows read from one place instead of five
@@ -52,8 +63,8 @@ function oneTap() {
   const C = THREE.ShaderChunk, a = C.shadowmap_pars_fragment, x = a.indexOf("vec2 texelSize = vec2( 1.0 ) / shadowMapSize;"), y = a.indexOf(") * 0.2;", x);
   if (x > 0 && y > 0) C.shadowmap_pars_fragment = a.slice(0, x) + "shadow = texture( shadowMap, vec3( shadowCoord.xy, shadowCoord.z ) );" + a.slice(y + 8);
 }
-// a solid surface: the light picture leaves out the sheen, which on sand and cloth is hardly there
-export function solid(o) { if (!level.lite) return new THREE.MeshStandardMaterial(o); const { roughness, metalness, ...rest } = o; return new THREE.MeshLambertMaterial(rest); }
+// a solid surface: level 1 leaves out the sheen, which on sand and cloth is hardly there
+export function solid(o) { if (level.sheen) return new THREE.MeshStandardMaterial(o); const { roughness, metalness, ...rest } = o; return new THREE.MeshLambertMaterial(rest); }
 // ...and puts the pale part of it back with one small sum: every surface throws back a little of the sun, more when it is low, and about a twentieth of the sky. Without it everything leans orange.
 const SHINE = `{vec3 tint=1./max(diffuseColor.rgb,vec3(.004)),v=normalize(vViewPosition),l=directionalLights[0].direction;float k=1.-sqrt(max(0.,.5+.5*dot(v,l))),f=.04+.96*k*k*k*k*k;
   outgoingLight+=reflectedLight.directDiffuse*(f*.5/(max(dot(normal,l),0.)+max(dot(normal,v),0.)+.02)*tint-f)+reflectedLight.indirectDiffuse*.045*(tint-1.);}

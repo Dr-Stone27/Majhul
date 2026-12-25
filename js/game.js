@@ -379,7 +379,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
       for (const q of held.slings) { held.frame(q.s, F); q.node?.getWorldPosition(q.a); if (!q.cut) q.b.copy(F.p).addScaledVector(F.u, R * 0.8); if (G.end > 1.1 && !q.cut) { q.cut = true; ship?.snap?.(q.rig); } q.mesh?.set?.(q.a, q.b, q.cut, dt); }
       ride.avoid.length = ride.hung.length = 0; if (!G.end) for (let s = 0; s < worm.length - 30; s += 7) { held.frame(s, F); const o = { x: F.p.x, y: F.p.y, z: F.p.z, r: R }; ride.hung.push(o); if (F.p.y - height(F.p.x, F.p.z) < 12) ride.avoid.push(o); }
     }
-    if (held) { const w = second(); w.group.visible = true; for (const m of w.group.children) if (m.isMesh) m.castShadow = !world.few; w.update(held.frame, 0.1, 21); if (held.body) held.body.on = held.sink < 20; return; }
+    if (held) { const w = second(); w.group.visible = true; for (const m of w.group.children) if (m.isMesh) m.castShadow = world.rich; w.update(held.frame, 0.1, 21); if (held.body) held.body.on = held.sink < 20; return; }
     const r = ride.rival; if (!r) { if (other) hideSecond(); return; }
     const w = second(); w.group.visible = true; for (const m of w.group.children) if (m.isMesh) m.castShadow = true; w.update(r.frame, r.charge ? 0.6 : 0.35, 21); const b = bodyOf(r.frame); if (b) b.on = true;
     otherRider.visible = true; w.place(otherRider, r.frame, 21.6, 0); otherRider.live?.(G.T); otherRider.tick?.(G.T);

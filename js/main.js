@@ -9,10 +9,11 @@ import { Ride } from "./ride.js";
 import { createGame } from "./game.js";
 import { UI } from "./words.js";
 import { $, touch, hands as follow, edges } from "./ui.js";
-import { level, choose, remember, LIMIT } from "./level.js";
+import { level, choose, note } from "./level.js";
+import { Pace, marks, budget, opening } from "./pace.js";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, v = (x, y, z) => new THREE.Vector3(x, y, z);
-let renderer; const lite = choose().lite;
+let renderer; choose();
 try { renderer = new THREE.WebGLRenderer({ canvas: $("#c"), antialias: true }); } catch (e) { $("#load").textContent = "This browser can't show 3D. Try Chrome, Safari or Firefox with graphics acceleration on."; throw e; }
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92;
 await Promise.all([Worm.load(), loadPeople(), loadProps()]).catch(e => { $("#load").textContent = "The desert didn't load. Reload the page."; throw e; });
@@ -136,50 +137,29 @@ function frame(dt) {
   if (!blind) renderer.render(scene, cam);
 }
 
-// ---------- how sharp, and how often ----------
-// sharp: 1 is every point the screen has, up to two each way. gap: the least time between two pictures, so the chip has time left over for the phone's own screens.
-// The light picture is timed once the desert stands (settle). After that both watch themselves: when pictures come late, something is given up within a second or two.
-const few = world.few, late = () => !lite ? 2.1 : gap < 30 ? 1.45 : 1.2; // a 90 Hz screen can only show 45 or 90, and 45 is fine
-let sharp = few && !lite ? 0.8 : 1, gap = lite ? 1000 / 30 : few ? 1000 / 60 : 0, shade = true;
-const most = () => Math.min(devicePixelRatio, W * H > 1.4e6 ? 1.5 : 2), least = lite ? 0.5 : 0.7;
-const shadows = on => { shade = on; world.sun.shadow.intensity = on ? 1 : 0; renderer.shadowMap.autoUpdate = on; }; // the number of lights and shaders stays the same, so nothing has to be rebuilt
-const softer = to => { const was = sharp; sharp = to; size(); return () => { sharp = was; size(); }; };
-let sum = 0, seen = 0, top = 0, fresh = 0, tried = null, stuck = false, slower = 0, misses = 0, good = 0, goes = 0; const given = []; // given: how to take back each thing given up
-function giveUp(mean) {
-  const low = lite ? 0.5 / most() : 0.45;
-  if (lite && gap < 30) { const was = gap, had = sharp; gap = 1000 / 30; if (slower > sharp) { sharp = slower; size(); } return () => { gap = was; sharp = had; size(); }; } // half as many pictures leave time for sharper ones
-  const soften = () => { tried = mean; return softer(Math.max(low, sharp * Math.min(0.85, Math.max(0.6, Math.sqrt((gap || 17) * 1.1 / mean))))); };
-  if (sharp > low * 1.02 && !stuck) return soften();
-  if (shade) { shadows(false); return () => shadows(true); }
-  if (sharp > low * 1.02 && misses < 2) { stuck = false; return soften(); } // the first try may have been judged on a mixed second: once more
-  if (!lite) { if (level.score > LIMIT / 3) remember(); if (gap < 30) { const was = gap; gap = 1000 / 30; return () => { gap = was; }; } } // this device gets the light picture from the next visit
-}
-function pace(ms) {
-  if (fresh > 0) { fresh--; return; } // just back from somewhere else
-  ms = Math.min(ms, 1000); sum += ms; seen++; top = Math.max(top, ms); if (sum < 1000 || seen < 5) return;
-  const mean = (sum - top) / (seen - 1), due = Math.max(gap, 1000 / 60); sum = seen = top = 0; // one long stop is a hiccup, not the pace
-  if (tried) { const helped = mean < tried * 0.93; tried = null; if (!helped) { stuck = true; if (++misses < 2) given.pop()?.(); } } // softer made no difference, so it isn't the points: put it back
-  if (mean > due * late()) { good = 0; const back = giveUp(mean); if (back) given.push(back); }
-  else if (mean < due * 1.12 && given.length && ++good >= 20 && goes < 2) { good = 0; goes++; stuck = false; given.pop()(); } // smooth for a good while: try having it back
-}
-const back = () => { fresh = 8; sum = seen = top = 0; };
-// Draw the opening scene a few times, to the end, and see how long the chip takes. It should take a little over half the time there is, so the phone has the rest.
+// ---------- how sharp, how much dust, and how often ----------
+// pace.js decides; here it is carried out. The number of lights and shaders never changes, so nothing has to be rebuilt in the middle of a ride.
+const small = Math.min(innerWidth, innerHeight) < 600; let gap = 0; // gap: the least time between two pictures, so a phone's chip has time left over for its own screens
+let W = innerWidth, H = innerHeight, drawn = "";
+const pace = new Pace(level.n, marks(W, H, devicePixelRatio), {
+  change(s) { gap = small || s.gap > 17 ? s.gap : 0; world.air(s.air); world.sun.shadow.intensity = s.shade ? 1 : 0; renderer.shadowMap.autoUpdate = s.shade; draw(); },
+  weak() { if (level.n > 1) note({ cap: level.n - 1 }); } // the level below from the next visit
+});
+// Draw the opening scene a few times, to the end, and see how long the chip takes. That says how fast this device really is.
 function settle() {
-  const gl = renderer.getContext(), px = new Uint8Array(4), run = (r, n) => { softer(r / most()); const draw = k => { for (let i = 0; i < k; i++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }; draw(1); const a = performance.now(); draw(n); return (performance.now() - a) / n; };
-  const was = sharp, rough = run(1, 1), n = rough > 25 ? 2 : 6; const best = r => n > 2 ? Math.min(run(r, n), run(r, n)) : run(r, n), one = best(1), half = best(0.5), dots = Math.max(0.01, (one - half) / 0.75), rest = Math.max(0, one - dots);
-  level.time = { one: +one.toFixed(1), half: +half.toFixed(1) }; sharp = was;
-  if (!lite) { if (one > 24 && !/[?&]picture=/.test(location.search)) { if (remember()) { location.reload(); return false; } } size(); return true; } // even at its softest it would crawl: start again with the light one
-  const fits = ms => Math.sqrt(Math.max(0, ms - rest) / dots);
-  slower = Math.min(1, Math.max(0.55, fits(18)) / most()); // how sharp it can be at 30 a second
-  if (fits(9.5) >= 1.1) { gap = 1000 / 60; sharp = Math.min(1, fits(9.5) / most()); }
-  else { if (fits(18) < 0.6) shadows(false); sharp = slower; }
-  size(); return true;
+  const gl = renderer.getContext(), px = new Uint8Array(4), m = pace.m, run = (r, n) => { renderer.setPixelRatio(r); const go = k => { for (let i = 0; i < k; i++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }; go(1); const a = performance.now(); go(n); return (performance.now() - a) / n; };
+  let one = run(m.top, 1); const n = one > 25 ? 1 : 5, end = performance.now() + 250; do one = Math.min(one, run(m.top, n)); while (performance.now() < end); // a chip that was asleep starts slow: its best is what counts
+  level.time = one; const slow = pace.slow = level.slow = one / opening(level.n, m, m.top), want = budget(slow, m);
+  // too much for it, and not by a hair: start again on the level that fits. Once a visit, or it would keep the player waiting
+  if (want < level.n && budget(slow * 0.8, m) < level.n && note({ slow, cap: level.n - 1 })) { let again = true; try { again = sessionStorage.getItem("majhul-again"); sessionStorage.setItem("majhul-again", "1"); } catch {} if (!again) { location.reload(); return false; } }
+  else note({ slow });
+  pace.title();
+  return true;
 }
 // The size comes from the page's own box, not the window: phones report the window late when they turn, or before their bars have moved.
-let W = innerWidth, H = innerHeight, drawn = "";
-function size() { const b = $("#stage").getBoundingClientRect(), w = W = Math.round(b.width) || innerWidth, h = H = Math.round(b.height) || innerHeight; edges(w, h); follow(); const now = [w, h, sharp, devicePixelRatio].join(); if (now === drawn) return; drawn = now;
-  renderer.setPixelRatio(Math.max(least, sharp * most())); renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); world.dustMat.uniforms.scale.value = h * renderer.getPixelRatio() * 0.9; }
-
+function size() { const b = $("#stage").getBoundingClientRect(), w = Math.round(b.width) || innerWidth, h = Math.round(b.height) || innerHeight; edges(w, h); follow(); if (w !== W || h !== H || devicePixelRatio !== size.dpr) { W = w; H = h; size.dpr = devicePixelRatio; pace.resize(marks(W, H, devicePixelRatio)); } else draw(); }
+function draw() { const now = [W, H, pace.step.sharp].join(); if (now === drawn) return; drawn = now;
+  renderer.setPixelRatio(pace.step.sharp); renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); world.dustMat.uniforms.scale.value = H * renderer.getPixelRatio() * 0.9; }
 // ---------- hands ----------
 const I = game.input, keys = new Set(), fingers = new Map();
 const hands = () => {
@@ -246,16 +226,20 @@ await game.warm(async () => {
 }).catch(e => console.warn("warm-up", e)); // only a head start: the game runs without it
 game.boot(); turned(); frame(1 / 60); let going = true; try { going = settle(); } catch (e) { console.warn("settle", e); size(); }
 if (going) $("#load").textContent = "";
-let last = performance.now(), manual = !going;
+let last = performance.now(), manual = !going, began = false, before = last; const beats = [], back = () => pace.back();
 document.addEventListener("visibilitychange", back); addEventListener("focus", back); addEventListener("orientationchange", back);
 renderer.setAnimationLoop(n => {
+  // how often this screen can show a new picture: 60, 90, 120 or 144 times a second
+  if (pace.tick > 16 && beats.push(n - before) >= 40) { const t = beats.sort((a, b) => a - b)[10], hz = [90, 120, 144].find(h => Math.abs(t * h / 1000 - 1) < 0.06); if (hz) pace.tick = 1000 / hz; beats.length = 0; } before = n;
   if (manual || gap && n - last < gap - 3) return; // not time for the next one yet
-  const ms = n - last; last = n; if (game.inPlay && !game.paused) pace(ms); tell?.(ms); frame(Math.min(0.05, Math.max(0, ms / 1000)));
+  const ms = n - last; last = n;
+  if (game.inPlay && !game.paused) { if (!began) { began = true; pace.start(); } pace.frame(ms); }
+  tell?.(ms); frame(Math.min(0.05, Math.max(0, ms / 1000)));
 });
 // ?speed writes the real numbers in the corner, for a picture of the screen
 let tell = null; if (/[?&]speed/.test(location.search)) {
   const box = document.body.appendChild(document.createElement("pre")); box.style.cssText = "position:fixed;right:72px;top:12px;z-index:99;margin:0;padding:6px 10px;font:12px/1.35 ui-monospace,monospace;color:#fff;background:#000b;pointer-events:none;white-space:pre-wrap;max-width:46vw"; let t = 0, k = 0, worst = 0;
-  tell = ms => { t += ms; k++; worst = Math.max(worst, ms); if (t < 1000) return; const s = renderer.getDrawingBufferSize(new THREE.Vector2()); box.textContent = `${(k * 1000 / t).toFixed(0)} a second (aim ${gap ? Math.round(1000 / gap) : "screen"}), longest ${worst.toFixed(0)} ms\n${lite ? "light" : "full"} (${level.why}), ${s.x}x${s.y}, shadows ${shade ? "on" : "off"}\nchip ${level.score.toFixed(3)}, scene ${level.time?.one ?? "?"} / ${level.time?.half ?? "?"} ms\n${level.chip}`; t = k = worst = 0; };
+  tell = ms => { t += ms; k++; worst = Math.max(worst, ms); if (t < 1000) return; const s = renderer.getDrawingBufferSize(new THREE.Vector2()); const p = pace.step; box.textContent = `${(k * 1000 / t).toFixed(0)} a second (aim ${gap ? Math.round(1000 / gap) : "screen"}), longest ${worst.toFixed(0)} ms\nlevel ${level.n} of 4 (${level.why}), step ${pace.at + 1} of ${pace.steps.length}\n${s.x}x${s.y}, dust ${Math.round(p.air * 100)}%, shadows ${p.shade ? "on" : "off"}\nchip ${level.score.toFixed(3)}, scene ${level.time?.toFixed(1) ?? "?"} ms, slow ${level.slow.toFixed(1)}\n${level.chip}`; t = k = worst = 0; };
 }
 // for testing: run the game forward by hand
-window.__game = { level, picture: () => ({ lite, sharp, ratio: renderer.getPixelRatio(), gap, shade, given: given.length, stuck, goes }), pace, settle, THREE, height, world, worm, ride, cam, renderer, scene, game, step(seconds = 1 / 60, live, unseen = false) { manual = true; blind = unseen; const n = Math.max(1, Math.round(seconds * 60)); for (let i = 0; i < n; i++) frame(1 / 60); blind = false; if (live) { manual = false; last = performance.now(); } } };
+window.__game = { level, pace, settle, picture: () => ({ n: level.n, at: pace.at, of: pace.steps.length, ...pace.step, ratio: renderer.getPixelRatio()}), THREE, height, world, worm, ride, cam, renderer, scene, game, step(seconds = 1 / 60, live, unseen = false) { manual = true; blind = unseen; const n = Math.max(1, Math.round(seconds * 60)); for (let i = 0; i < n; i++) frame(1 / 60); blind = false; if (live) { manual = false; last = performance.now(); } } };

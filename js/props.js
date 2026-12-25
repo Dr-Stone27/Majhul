@@ -2,7 +2,7 @@
 // Shapes are built by blender/props.py into assets/props.glb; materials and movement are here.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { height, GLSL_H, glslColour, noises } from "./world.js";
+import { height, GLSL_H, GLSL_FULL, glslColour, noises } from "./world.js";
 import { level, solid } from "./level.js";
 
 const geo = {}, tex = {};
@@ -78,8 +78,8 @@ function makeRockMats() {
         if(transformed.y<0.)transformed.y*=55./length(modelMatrix[1].xyz); // the root goes 55 m down, whatever the height
         vWP=(modelMatrix*vec4(transformed,1.)).xyz;
         vWN=normalize(mat3(modelMatrix)*(objectNormal/vec3(dot(modelMatrix[0].xyz,modelMatrix[0].xyz),dot(modelMatrix[1].xyz,modelMatrix[1].xyz),dot(modelMatrix[2].xyz,modelMatrix[2].xyz))));`);
-    if (level.lite) { // two sides of stone and its beds: nine reads instead of about 300
-      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + "varying vec3 vWP;varying vec3 vWN;uniform sampler2D uRock,uRockN;")
+    if (!level.stone) { // two sides of stone and its beds: nine reads instead of about 300
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(false) + "varying vec3 vWP;varying vec3 vWN;uniform sampler2D uRock,uRockN;")
         .replace("#include <color_fragment>", `#include <color_fragment>
           vec3 wp=vWP,wn=normalize(vWN);float dist=length(cameraPosition-wp),near=1.-smoothstep(60.,420.,dist),wall=1.-smoothstep(.45,.85,abs(wn.y));
           vec2 w=pow(abs(wn.xz),vec2(4.));w/=w.x+w.y+.0001;float gx=wn.x<0.?-1.:1.,gz=wn.z<0.?-1.:1.,sh=vn(vec2(wp.y*.03,5.))*6.;
@@ -97,7 +97,7 @@ function makeRockMats() {
         .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
       return;
     }
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + `varying vec3 vWP;varying vec3 vWN;
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_FULL + `varying vec3 vWP;varying vec3 vWN;
       // flutes run up the face (they depend mostly on x,z); beds lie flat (they depend on height)
       float flu(vec3 p){vec2 q=p.xz+vec2(vn(vec2(p.y*.11,3.)),vn(vec2(p.y*.11,9.)))*1.7;
         float a=vn(vec2(q.x*.83+q.y*.56,q.y*.83-q.x*.56)*.42),b=vn(vec2(q.x*.34-q.y*.94,q.x*.94+q.y*.34)*1.35);
@@ -112,10 +112,9 @@ function makeRockMats() {
       void stone(vec2 uv,vec2 dx,vec2 dy,vec3 T,vec3 B,float w,inout vec3 c,inout vec3 bump){
         if(w<.02)return;vec3 t=textureGrad(uRock,uv,dx,dy).rgb,n=textureGrad(uRockN,uv,dx,dy).rgb*2.-1.;
         c+=t*t*4.*w;bump+=(T*n.x+B*n.y)*w;}
-      void cliff(vec3 p,vec3 n,float size,out vec3 c,out vec3 bump){
+      void cliff(vec3 p,vec3 px,vec3 py,vec3 n,float size,out vec3 c,out vec3 bump){
         vec3 w=pow(abs(n),vec3(5.));w/=w.x+w.y+w.z;vec3 g=vec3(n.x<0.?-1.:1.,n.y<0.?-1.:1.,n.z<0.?-1.:1.);
         c=vec3(0.);bump=vec3(0.);vec2 k=vec2(1./size,2./size);
-        vec3 px=dFdx(p),py=dFdy(p);
         // a gentle sideways drift with height, so the same block doesn't stand squarely on itself
         float sh=vn(vec2(p.y*k.y*.45,5.))*.35;
         stone(vec2(-p.z*g.x,p.y)*k+vec2(sh,0.),vec2(-px.z*g.x,px.y)*k,vec2(-py.z*g.x,py.y)*k,vec3(0.,0.,-g.x),vec3(0.,1.,0.),w.x,c,bump);
@@ -130,14 +129,13 @@ function makeRockMats() {
         float e=.3+dist*.0025;
         vec3 gr=vec3(flu(wp+vec3(e,0.,0.))-f0,bedh(wp+vec3(0.,e,0.))-b0,flu(wp+vec3(0.,0.,e))-f0)/e;
         gr.y*=.42;gr.xz*=1.2;
-        float mid=1.-smoothstep(25.,160.,dist),k0=slab(wp);
-        gr+=vec3(slab(wp+vec3(.35,0.,0.))-k0,slab(wp+vec3(0.,.35,0.))-k0,slab(wp+vec3(0.,0.,.35))-k0)/.35*.9*mid;
+        float mid=1.-smoothstep(25.,160.,dist),k0=.5;
+        if(mid>.001){k0=slab(wp);gr+=vec3(slab(wp+vec3(.35,0.,0.))-k0,slab(wp+vec3(0.,.35,0.))-k0,slab(wp+vec3(0.,0.,.35))-k0)/.35*.9*mid;}
         vec3 tg=(gr-wn*dot(gr,wn))*(.45+.3*near)*wall;tg/=1.+length(tg)*.45;
-        vec3 c1,n1,c2,n2;vec3 face=wn;
+        vec3 c1,n1,c2=vec3(1.),n2=vec3(0.);float fine=1.-smoothstep(30.,170.,dist);vec3 face=wn;
         vec3 warp=vec3(vn(wp.yz*.07),0.,vn(wp.xy*.07))*3.;
-        cliff(wp+warp,face,34.,c1,n1);
-        cliff(wp.zyx*vec3(1.,1.,-1.)+warp+vec3(13.,5.,7.),face.zyx*vec3(1.,1.,-1.),8.3,c2,n2);n2=vec3(-n2.z,n2.y,n2.x);
-        float fine=1.-smoothstep(30.,170.,dist);
+        vec3 p1=wp+warp;cliff(p1,dFdx(p1),dFdy(p1),face,34.,c1,n1);
+        vec3 p2=wp.zyx*vec3(1.,1.,-1.)+warp+vec3(13.,5.,7.),x2=dFdx(p2),y2=dFdy(p2);if(fine>.001){cliff(p2,x2,y2,face.zyx*vec3(1.,1.,-1.),8.3,c2,n2);n2=vec3(-n2.z,n2.y,n2.x);}
         diffuseColor.rgb*=mix(vec3(1.),c1,.55)*mix(vec3(1.),c2,.42*fine);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.3,.6,.1)))*vec3(1.12,.98,.85),.18); // bleached and dusty, as in DESIGN.md
         wn-=tg;
@@ -147,11 +145,11 @@ function makeRockMats() {
         // beds of sandstone: pale, rusty and dark courses, a few metres thick
         float yb=wp.y+vn(wp.xz*.035)*5.,s1=vn(vec2(yb*.23,31.)),s2=vn(vec2(yb*.9,47.));
         diffuseColor.rgb*=mix(vec3(1.),vec3(1.2,1.16,1.06),smoothstep(.55,.72,s1)*.8)*mix(vec3(1.),vec3(.78,.7,.66),smoothstep(.56,.7,s2)*.6+smoothstep(.62,.45,s1)*.25);
-        float crack=1.-smoothstep(0.,.035,abs(vn(vec2((wp.x*.7+wp.z*.71)*.16+vn(wp.xz*.2)*.6,wp.y*.018))-.5));
+        if(wall>.001){float crack=1.-smoothstep(0.,.035,abs(vn(vec2((wp.x*.7+wp.z*.71)*.16+vn(wp.xz*.2)*.6,wp.y*.018))-.5));
         float crack2=1.-smoothstep(0.,.03,abs(vn(vec2((wp.x*.71-wp.z*.7)*.11,wp.y*.03+vn(wp.xz*.09)*2.))-.5));
         diffuseColor.rgb*=(.93+.13*b0)*(.89+.15*f0*wall);
-        diffuseColor.rgb*=1.-max(crack,crack2*.7)*.2*wall*(.4+.6*near);
-        float grain=vn(vec2(wp.x+wp.z,wp.y*1.6)*3.1)-.5,pit=vn(vec2(wp.x-wp.z,wp.y)*1.1)-.5;
+        diffuseColor.rgb*=1.-max(crack,crack2*.7)*.2*wall*(.4+.6*near);}
+        float grain=close>.001?vn(vec2(wp.x+wp.z,wp.y*1.6)*3.1)-.5:0.,pit=vn(vec2(wp.x-wp.z,wp.y)*1.1)-.5;
         diffuseColor.rgb*=1.+grain*.14*close+pit*.08*near;
         wn+=vec3(grain,pit,-grain)*.25*close;
         float ledge=smoothstep(.45,.85,wn.y);
@@ -176,10 +174,10 @@ function makeRockMats() {
         float q=1.-aT;
         float y=H(wxz)+top*q*q*q+.06-.7*smoothstep(.8,1.,aT);
         vB=dir*(-3.*top*q*q/(wide));
-        vWP=vec3(wxz.x,y,wxz.y);${level.lite ? "float h0=H(wxz);vB-=vec2(h0-H(wxz+vec2(.6,0.)),h0-H(wxz+vec2(0.,.6)))/.6;vK=vec3(vn(wxz/47.)*.7+vn(wxz/9.)*.3,vn(wxz/6.5)*9.+vn(wxz/19.)*14.,mix(.28,1.15,smoothstep(.22,.68,vn(wxz/17.+3.)*.65+vn(wxz/5.3+8.)*.35)));" : "vK=vec3(0.);"}
+        vWP=vec3(wxz.x,y,wxz.y);${!level.sand ? "float h0=H(wxz);vB-=vec2(h0-H(wxz+vec2(.6,0.)),h0-H(wxz+vec2(0.,.6)))/.6;vK=vec3(vn(wxz/47.)*.7+vn(wxz/9.)*.3,vn(wxz/6.5)*9.+vn(wxz/19.)*14.,mix(.28,1.15,smoothstep(.22,.68,vn(wxz/17.+3.)*.65+vn(wxz/5.3+8.)*.35)));" : "vK=vec3(0.);"}
         vec3 transformed=(inverse(modelMatrix)*vec4(vWP,1.)).xyz;`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + (level.lite ? glslColour() : GLSL_H) + "varying vec3 vWP,vK;varying vec2 vB;uniform vec3 cA,cB,cLee;")
-      .replace("#include <color_fragment>", level.lite ? `
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(level.sand) + "varying vec3 vWP,vK;varying vec2 vB;uniform vec3 cA,cB,cLee;")
+      .replace("#include <color_fragment>", !level.sand ? `
         vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);vec3 wn=normalize(vec3(-vB.x,1.,-vB.y));
         float lee=smoothstep(.02,.28,dot(wn.xz,W1)),near=1.-smoothstep(18.,120.,dist),ph=dot(wp,W1)*9.2+vn(wp/1.9)*3.4+vK.y,fph=fwidth(ph),rip=exp(-fph*fph*.55)*vK.z*near*(1.-lee);
         vec3 col=mix(mix(cA,cB,vK.x),cLee,lee*.55)*(1.+cos(ph)*rip*.07);wn.xz+=W1*sin(ph)*rip*.1;wn=normalize(wn);

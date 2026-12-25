@@ -3,7 +3,7 @@
 // dunes' own sand. There is no plate: `open` lifts the hide's own lip at the hooked ring.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { GLSL_H, GLSL_SWELL, noises, glslColour, height, rng } from "./world.js";
+import { GLSL_H, GLSL_FULL, GLSL_SWELL, noises, glslColour, height, rng } from "./world.js";
 import { level, solid } from "./level.js";
 
 export const LIP = 19.2, REIN = 0.95; // where the raised edge is held open, a good three metres ahead of the rider, and how far each hook is from the middle: held in front, like reins
@@ -17,8 +17,8 @@ const slide = s => ss(2, HOOK, s) * (1 - ss(HOOK + 2, HOOK + 30, s));
 let cache = null, pending = null;
 function load() {
   return pending ||= (async () => {
-    const tl = new THREE.TextureLoader(), tex = n => tl.loadAsync(url(n)).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = level.lite ? 4 : 8; return t; });
-    const [gltf, nmap, dmap] = await Promise.all([new GLTFLoader().loadAsync(url(level.lite ? "worm_lite.glb" : "worm.glb")), tex("worm_n.jpg"), tex("worm_d.jpg")]);
+    const tl = new THREE.TextureLoader(), tex = n => tl.loadAsync(url(n)).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = level.n > 1 ? 8 : 4; return t; });
+    const [gltf, nmap, dmap] = await Promise.all([new GLTFLoader().loadAsync(url(!level.worm ? "worm_lite.glb" : "worm.glb")), tex("worm_n.jpg"), tex("worm_d.jpg")]);
     const geo = {}; gltf.scene.traverse(o => { if (o.isMesh) geo[o.name] = o.geometry; });
     const plain = (g, k) => { for (const n of ["position", "normal"]) { const a = g.attributes[n], out = new Float32Array(a.count * 3), m = n === "position" ? k : 1; for (let i = 0; i < a.count; i++) out.set([a.getX(i) * m, a.getY(i) * m, a.getZ(i) * m], i * 3); g.setAttribute(n, new THREE.BufferAttribute(out, 3)); } g.computeBoundingSphere(); return g; };
     plain(geo.lips, 20); plain(geo.tooth, 2);
@@ -126,8 +126,7 @@ const COLOR = `
   col=mix(col,dustCol*.9,veil*.55);
   sandW=clamp(max(bury,lie),0.,1.);
   vec3 sandN=Ng;
-  vec3 dn=duneNormal(wp,h0,sw,sw0,dist);
-  sandN=normalize(mix(Ng,dn,clamp(bury*1.3,0.,1.)));
+  if(bury>.001)sandN=normalize(mix(Ng,duneNormal(wp,h0,sw,sw0,dist),clamp(bury*1.3,0.,1.))); // the ground's slope, only where the ground reaches
   float lee=smoothstep(.02,.28,dot(sandN.xz,W1));
   float near=1.-smoothstep(18.,120.,dist);
   float churn=min(1.,sw.g)*bury; float rip=mix(.35,1.,bury)*(1.-smoothstep(.08,.6,churn));
@@ -176,7 +175,7 @@ const HEAD_COLOR = `
   diffuseColor.rgb=col;
 `;
 
-// ---------------------------------------------------------------- the light picture's hide
+// ---------------------------------------------------------------- the quick hide, for levels 1 and 2
 // The same steps as COLOR with the costly part, where the dunes are and which way they slope, worked out at the corners of the
 // mesh. Five reads for a pixel instead of about 170.
 const LIGHT_OUT = `
@@ -228,7 +227,7 @@ function lightHide(uniforms, head) {
       : s.vertexShader.replace("#include <common>", decl + BEND)
         .replace("#include <beginnormal_vertex>", "vec3 bP,bN;bend(bP,bN,vHide,vGap);vec3 objectNormal=bN;")
         .replace("#include <begin_vertex>", "vec3 transformed=bP;vWP=bP;vData=_data;vNw=bN;vTw=gRound;ground(bP);");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + LIGHT_FRAG)
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(false) + LIGHT_FRAG)
       .replace("#include <color_fragment>", LIGHT_COLOR(head))
       .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wnOut,0.)).xyz);")
       .replace("#include <emissivemap_fragment>", head ? "totalEmissiveRadiance+=vec3(1.,.24,.05)*(glowW*glowW*.42+fleshW*.03)*(1.-sandW);" : "");
@@ -238,8 +237,8 @@ function lightHide(uniforms, head) {
 }
 
 function material(uniforms, head) {
-  if (level.lite) return lightHide(uniforms, head);
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
+  if (!level.hide) return lightHide(uniforms, head);
+  const m = solid({ roughness: 0.93, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, uniforms);
     const decl = "#include <common>\nvarying vec3 vWP;varying vec2 vHide;varying vec4 vData;varying float vGap;\n";
@@ -250,7 +249,7 @@ function material(uniforms, head) {
         .replace("#include <beginnormal_vertex>", "vec3 bP,bN;bend(bP,bN,vHide,vGap);vec3 objectNormal=bN;")
         .replace("#include <begin_vertex>", "vec3 transformed=bP;vWP=bP;vData=_data;");
     if (head) s.vertexShader = "#define USE_UV\n" + s.vertexShader;
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_H + GLSL_SWELL + FRAG)
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_FULL + GLSL_SWELL + FRAG)
       .replace("#include <color_fragment>", head ? HEAD_COLOR : BODY_COLOR)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor=mix(roughness,.34,fleshW*(1.-sandW));")
       .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wnOut,0.)).xyz);")
@@ -294,7 +293,7 @@ export class Worm {
 
     const lips = new THREE.Mesh(geo.lips, material(u, true)); lips.scale.setScalar(k); lips.castShadow = lips.receiveShadow = true; this.mouth.add(lips);
     // rows of needle teeth: [radius, forward, how many, length, tilt forward]
-    const rows = level.lite ? [[6.0, 1.3, 40, 2.6, 0.75], [5.5, 1.0, 44, 2.0, 0.38], [5.0, -0.6, 38, 1.8, 0], [4.2, -3.2, 26, 1.5, -0.15]] : [[6.0, 1.3, 58, 2.5, 0.75], [5.5, 1.0, 66, 1.9, 0.38], [5.3, 0.35, 62, 1.7, 0.12], [5.0, -1.1, 54, 1.6, -0.05], [4.45, -2.7, 46, 1.45, -0.12], [3.8, -4.5, 38, 1.25, -0.2], [3.05, -6.5, 30, 1.0, -0.25]];
+    const rows = !level.worm ? [[6.0, 1.3, 40, 2.6, 0.75], [5.5, 1.0, 44, 2.0, 0.38], [5.0, -0.6, 38, 1.8, 0], [4.2, -3.2, 26, 1.5, -0.15]] : [[6.0, 1.3, 58, 2.5, 0.75], [5.5, 1.0, 66, 1.9, 0.38], [5.3, 0.35, 62, 1.7, 0.12], [5.0, -1.1, 54, 1.6, -0.05], [4.45, -2.7, 46, 1.45, -0.12], [3.8, -4.5, 38, 1.25, -0.2], [3.05, -6.5, 30, 1.0, -0.25]];
     const tm = solid({ vertexColors: true, roughness: 0.32 });
     const teeth = new THREE.InstancedMesh(geo.tooth, tm, rows.reduce((a, r) => a + r[2], 0));
     const M = new THREE.Matrix4(), x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3(), at = new THREE.Vector3(), c = new THREE.Color(); let i = 0;
@@ -305,10 +304,10 @@ export class Worm {
       M.makeBasis(x, y, z).scale(at.clone().set(l * (0.75 + rng() * 0.4), l, l * 0.9)).setPosition(at);
       teeth.setMatrixAt(i, M); teeth.setColorAt(i++, c.setScalar(Math.max(0.1, 1 - q * 0.14) * (0.8 + rng() * 0.25)).multiply(new THREE.Color(1, 1 - q * 0.04, 1 - q * 0.08)));
     } });
-    teeth.scale.setScalar(k); teeth.castShadow = !level.lite; this.mouth.add(teeth);
-    if (!ember && !level.lite) { ember = new THREE.PointLight("#ff6a20", 16, 8 * k, 1.6); this.group.parent.add(ember); }
+    teeth.scale.setScalar(k); teeth.castShadow = level.worm; this.mouth.add(teeth);
+    if (!ember && level.hide) { ember = new THREE.PointLight("#ff6a20", 16, 8 * k, 1.6); this.group.parent.add(ember); }
     // sand running off the lips when the head is up
-    const n = level.lite ? 160 : 420, pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3).fill(-9999), 3));
+    const n = level.n < 2 ? 160 : 420, pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3).fill(-9999), 3));
     const pour = this.pour = new THREE.Points(pg, new THREE.PointsMaterial({ color: "#c9a071", size: 0.16, map: grain(), transparent: true, opacity: 0.75, alphaTest: 0.05, depthWrite: false }));
     pour.frustumCulled = false; pour.userData = { v: new Float32Array(n * 3), life: new Float32Array(n), t: 0 }; this.group.add(pour);
   }
