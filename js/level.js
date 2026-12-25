@@ -44,7 +44,7 @@ export function choose() {
   if (asked === "light" || asked === "full") set(asked === "light", "asked for");
   else if (kept) set(true, "the full picture was too slow here before");
   else set(level.score > LIMIT, "timed"); // no score at all: leave it to measure()
-  if (level.lite) oneTap();
+  if (level.lite) { oneTap(); paler(); }
   return level;
 }
 // shadows read from one place instead of five
@@ -54,7 +54,8 @@ function oneTap() {
 }
 // a solid surface: the light picture leaves out the sheen, which on sand and cloth is hardly there
 export function solid(o) { if (!level.lite) return new THREE.MeshStandardMaterial(o); const { roughness, metalness, ...rest } = o; return new THREE.MeshLambertMaterial(rest); }
-// ...except on sand, hide and rock, where a low sun leaves a pale shine: the same sum the full picture does, for the sun only and for a wholly rough surface
-export const SHINE = `{vec3 v=normalize(vViewPosition),l=directionalLights[0].direction;float k=1.-sqrt(max(0.,.5+.5*dot(v,l))),f=.04+.96*k*k*k*k*k;
-  outgoingLight+=reflectedLight.directDiffuse*(f*.5/(max(dot(normal,l),0.)+max(dot(normal,v),0.)+.02)/max(diffuseColor.rgb,vec3(.004))-f);}
+// ...and puts the pale part of it back with one small sum: every surface throws back a little of the sun, more when it is low, and about a twentieth of the sky. Without it everything leans orange.
+const SHINE = `{vec3 tint=1./max(diffuseColor.rgb,vec3(.004)),v=normalize(vViewPosition),l=directionalLights[0].direction;float k=1.-sqrt(max(0.,.5+.5*dot(v,l))),f=.04+.96*k*k*k*k*k;
+  outgoingLight+=reflectedLight.directDiffuse*(f*.5/(max(dot(normal,l),0.)+max(dot(normal,v),0.)+.02)*tint-f)+reflectedLight.indirectDiffuse*.045*(tint-1.);}
 #include <opaque_fragment>`;
+const paler = () => { const L = THREE.ShaderLib.lambert; L.fragmentShader = L.fragmentShader.replace("#include <opaque_fragment>", SHINE); };

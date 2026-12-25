@@ -24,18 +24,20 @@ const models = {};
 let skin, skin2, skin3, loading, weaveTex;
 const load = f => new THREE.TextureLoader().loadAsync(new URL("../assets/" + f, import.meta.url).href);
 // R is linen, G is hide: heights, laid on by where the point was before the body moved
-const GRAIN = `uniform sampler2D grain;
-  vec2 grainAt(vec2 q){return texture2D(grain,q).rg;}
+const BUMP = `
   void grainBump(inout vec3 n,vec3 pos,float h,float k,float face){vec3 sx=dFdx(pos),sy=dFdy(pos),a=cross(sy,n),b=cross(n,sx);float d=dot(sx,a)*face;vec3 g=sign(d)*(dFdx(h)*a+dFdy(h)*b);n=normalize(abs(d)*n-k*g);}`;
+const GRAIN = `uniform sampler2D grain;
+  vec2 grainAt(vec2 q){return texture2D(grain,q).rg;}` + BUMP;
 function wear(m, atlas) {
-  if (level.lite) { // one read of the weave, on the side that faces the most, and no bumps
+  if (level.lite) { // one read of the weave, on the side that faces the most, instead of three
     m.onBeforeCompile = s => {
       s.uniforms.grain = { value: weaveTex }; s.uniforms.faces = { value: atlas };
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt,vQ;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=uv;vec3 aw=abs(normal);vQ=(aw.y>max(aw.x,aw.z)?position.xz:vec2(position.x+position.z,position.y))*mix(7.,4.2,step(.65,uv.x));");
-      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D faces,grain;varying vec2 vAt,vQ;")
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D faces,grain;varying vec2 vAt,vQ;float woven=0.,bumpy=0.;" + BUMP)
         .replace("#include <color_fragment>", `diffuseColor.rgb*=vColor.rgb*vColor.rgb;
           if(vAt.x<.52){vec4 fc=texture2D(faces,vec2(vAt.x*2.,vAt.y));if(fc.a<.42)discard;diffuseColor.rgb*=fc.rgb;}
-          else if(vAt.x<.75){float hide=step(.65,vAt.x);vec2 g=texture2D(grain,vQ).rg;diffuseColor.rgb*=mix(.76,.62,hide)+mix(g.r,g.g,hide)*mix(.48,.76,hide);}`);
+          else if(vAt.x<.75){float hide=step(.65,vAt.x);vec2 g=texture2D(grain,vQ).rg;woven=mix(g.r,g.g,hide);bumpy=mix(.0011,.0016,hide)*(1.-smoothstep(6.,14.,length(vViewPosition)));diffuseColor.rgb*=mix(.76,.62,hide)+woven*mix(.48,.76,hide);}`)
+        .replace("#include <normal_fragment_maps>", "if(bumpy>0.)grainBump(normal,-vViewPosition,woven,bumpy,faceDirection);");
     };
     return m;
   }
@@ -76,7 +78,7 @@ export function loadPeople() {
 const clothMats = new Map();
 function clothMat() { if (!clothMats.has(0)) clothMats.set(0, (m => { m.onBeforeCompile = s => { s.uniforms.grain = { value: weaveTex };
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt=uv;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;" + GRAIN).replace("#include <color_fragment>", "#include <color_fragment>\nfloat woven=grainAt(vAt*7.).r;diffuseColor.rgb*=.76+woven*.48;").replace("#include <normal_fragment_maps>", level.lite ? "" : "grainBump(normal,-vViewPosition,woven,.0011,faceDirection);"); }; return m; })(solid({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide }))); return clothMats.get(0); }
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vAt;" + GRAIN).replace("#include <color_fragment>", "#include <color_fragment>\nfloat woven=grainAt(vAt*7.).r;diffuseColor.rgb*=.76+woven*.48;").replace("#include <normal_fragment_maps>", "grainBump(normal,-vViewPosition,woven,.0011,faceDirection);"); }; return m; })(solid({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide }))); return clothMats.get(0); }
 const indexes = new Map();
 function sheetIndex(rows, cols) {
   const k = rows + "x" + cols;
@@ -300,16 +302,85 @@ const kit = new Map(), geo = (k, f) => { if (!kit.has(k)) kit.set(k, f()); retur
 const steel = () => soft("#6f685e", { metalness: 0.55, roughness: 0.45 });
 
 const merged = list => mergeGeometries(list.map(g => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute("uv"); return q; }));
-export function hook(len = 1.25, gripColour = "#4a3525") {
-  const g = new THREE.Group();
-  g.add(mesh(geo("hook" + len, () => {
-    const c = []; for (let i = 0; i <= 10; i++) { const a = i / 10 * 3.6; c.push(v(0, len + Math.sin(a) * 0.12, 0.12 - Math.cos(a) * 0.12)); }
-    return merged([lathe([[0, -0.2], [0.012, -0.19], [0.012, len - 0.02], [0.009, len], [0, len]], 6), smoothTube(c, 0.012, 12, 5), new THREE.TorusGeometry(0.028, 0.007, 4, 10).translate(0, -0.22, 0)]);
-  }), steel()));
-  g.add(mesh(geo("grip", () => lathe([[0, -0.17], [0.02, -0.16], [0.017, -0.13], [0.021, -0.1], [0.017, -0.07], [0.021, -0.04], [0.017, -0.01], [0.021, 0.02], [0.017, 0.05], [0.02, 0.09], [0, 0.1]], 7)), soft(gripColour)));
-  return g;
+
+// ---------------------------------------------------------------- ropes
+// Three strands laid round each other: a small striped picture, wound on at the same size however long the rope is
+let hemp; const PITCH = 0.05;
+const ropeMat = () => hemp ||= (() => {
+  const n = 32, d = new Uint8Array(n * n * 4); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const k = Math.pow(Math.sin(((x + y) % n + 0.5) / n * Math.PI), 0.6), g = 70 + 185 * k; d.set([g, g * (0.94 + 0.06 * k), g * (0.86 + 0.14 * k), 255], (y * n + x) * 4); }
+  const t = new THREE.DataTexture(d, n, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return solid({ color: "#a98a5f", map: t, roughness: 0.95 });
+})();
+const wound = (pts, r, seg, closed = false) => { const c = new THREE.CatmullRomCurve3(pts, closed), g = new THREE.TubeGeometry(c, seg, r, 6, closed), uv = g.attributes.uv, L = c.getLength(); for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) * 3, uv.getX(i) * L / PITCH); return g; };
+// The hook. Its eye is at 0, the shank runs down from it, and the claw comes round towards +z with its point turned back up.
+const SHANK = 0.32, BEND = 0.135;
+const claw = () => {
+  const pts = [v(0, -0.06, 0), v(0, -0.18, 0), v(0, -SHANK, 0)]; for (let i = 1; i <= 9; i++) { const a = i / 9 * 3.35; pts.push(v(0, -SHANK - Math.sin(a) * BEND, BEND - Math.cos(a) * BEND)); } pts.push(v(0, -SHANK + 0.115, BEND * 2 + 0.012));
+  const c = new THREE.CatmullRomCurve3(pts), n = 30, g = new THREE.TubeGeometry(c, n, 1, 7), P = g.attributes.position, m = v();
+  for (let i = 0; i <= n; i++) { const u = i / n, r = u < 0.6 ? 0.017 + 0.007 * u / 0.6 : 0.024 * Math.pow(1 - (u - 0.6) / 0.4, 0.75) + 0.0015; c.getPointAt(u, m); for (let q = 0; q < 8; q++) { const k = i * 8 + q; P.setXYZ(k, m.x + (P.getX(k) - m.x) * r, m.y + (P.getY(k) - m.y) * r, m.z + (P.getZ(k) - m.z) * r); } }
+  return merged([g, new THREE.TorusGeometry(0.036, 0.011, 6, 16).translate(0, -0.036, 0)]);
+};
+const lashing = () => { const p = []; for (let i = 0; i <= 40; i++) { const a = i / 8 * TAU; p.push(v(Math.cos(a) * 0.026, -0.085 - i * 0.0026, Math.sin(a) * 0.026)); } return wound(p, 0.0095, 60); };
+function hook() { const g = new THREE.Group(); g.add(mesh(geo("claw", claw), steel()), mesh(geo("lashing", lashing), ropeMat())); return g; }
+const wraps = () => mergeGeometries([-1, 0, 1].map(i => { const p = []; for (let a = 0; a < 10; a++) { const x = a / 10 * TAU; p.push(v(Math.cos(x) * 0.05, i * 0.024 + Math.sin(x) * 0.008, Math.sin(x) * 0.042)); } return wound(p, 0.0135, 16, true); }));
+const coiled = () => mergeGeometries([0, 1, 2, 3].map(i => { const p = [], w = 0.085 + (i % 2) * 0.018, h = 0.15 + i * 0.012; for (let a = 0; a < 12; a++) { const x = a / 12 * TAU; p.push(v((i - 1.5) * 0.02 + Math.sin(x * 2 + i) * 0.008, -h + Math.cos(x) * h, Math.sin(x) * w * (1.15 - 0.35 * Math.cos(x)))); } return wound(p, 0.0135, 22, true); }));
+
+// A rope with weight. Its points hang between the hook (point 0) and the hand (point K), with a loose end past the hand.
+// Everything is in the rider's own space, so it swings with him and lies on the hide he stands on.
+const K = 12, TAIL = 6, NP = K + TAIL + 1, SUB = 2, RINGS = (NP - 1) * SUB + 1, ROUND = level.lite ? 5 : 7, THICK = 0.0145;
+class Rope {
+  constructor(seed) {
+    this.seed = seed; this.p = new Float64Array(NP * 3); this.o = new Float64Array(NP * 3); this.len = 0; this.fresh = true;
+    const n = RINGS * (ROUND + 1), ix = []; for (let i = 0; i < RINGS - 1; i++) for (let j = 0; j < ROUND; j++) { const a = i * (ROUND + 1) + j, b = a + ROUND + 1; ix.push(a, b, a + 1, b, b + 1, a + 1); }
+    const g = this.g = new THREE.BufferGeometry(); for (const [k, w] of [["position", 3], ["normal", 3], ["uv", 2]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * w), w).setUsage(THREE.DynamicDrawUsage)); g.setIndex(ix);
+    this.mesh = mesh(g, ropeMat()); this.mesh.frustumCulled = false;
+  }
+  // hook: where the hook's eye is held, or null when it hangs free. len: how much rope is out. ease: 0 slack to 1 bearing his weight. floor: height of the ground at x
+  update(dt, { hook, hand, len, load = 0, down, wind, floor, tail = 0.12, t = 0 }) {
+    const { p, o } = this, H = K * 3, far = hook ? Math.hypot(hook.x - p[0], hook.y - p[1], hook.z - p[2]) : 0;
+    if (this.fresh || far > 1.2 || Math.hypot(hand.x - p[H], hand.y - p[H + 1], hand.z - p[H + 2]) > 1.2) { // start again: strung out, then left to settle
+      const end = hook || _g.copy(hand).addScaledVector(down, len * 0.9);
+      for (let i = 0; i < NP; i++) { const k = Math.min(1, i / K), b = Math.max(0, i - K) * tail; p[i * 3] = end.x + (hand.x - end.x) * k + down.x * b; p[i * 3 + 1] = end.y + (hand.y - end.y) * k + down.y * b - Math.sin(k * 3.14) * 0.1; p[i * 3 + 2] = end.z + (hand.z - end.z) * k + down.z * b - b * 0.3; }
+      o.set(p); this.len = len; this.fresh = false; for (let i = 0; i < 90; i++) this.#step(1 / 90, hook, hand, load, down, wind, floor, tail, t);
+    } else if (dt > 0) {
+      const n = Math.max(1, Math.ceil(dt * 100)), h = dt / n, x = p[H], y = p[H + 1], z = p[H + 2], a = _p.set(p[0], p[1], p[2]).clone(), at = v(), end = hook && v(); this.len += (len - this.len) * (1 - Math.exp(-dt * 12));
+      for (let i = 1; i <= n; i++) { const k = i / n; at.set(x + (hand.x - x) * k, y + (hand.y - y) * k, z + (hand.z - z) * k); if (hook) end.lerpVectors(a, hook, k); this.#step(h, end, at, load, down, wind, floor, tail, t); }
+    }
+    this.#draw();
+  }
+  #step(h, hook, hand, load, down, wind, floor, tail, t) {
+    const { p, o } = this, keep = Math.exp(-2.2 * h), hh = h * h, H = K * 3, blow = Math.min(5, wind.length()) / (wind.length() || 1);
+    for (let i = 0; i < NP; i++) {
+      if (i === K || (i === 0 && hook)) continue; const q = i * 3, air = i > K ? 3.4 : i === 0 ? 0.25 : 1.1 * (1 - load), g = 9.8 * (i < K && i > 0 ? 1 - 0.8 * load : 1), w = 1 + 0.55 * Math.sin(t * 7.3 - i * 0.9 + this.seed);
+      for (let a = 0; a < 3; a++) { const c = p[q + a], d = a ? a === 1 ? down.y : down.z : down.x, u = a ? a === 1 ? wind.y : wind.z : wind.x; p[q + a] = c + (c - o[q + a]) * keep + (d * g + u * blow * air * w) * hh; o[q + a] = c; }
+      if (i > K) { const k = (i - K) / TAIL * hh; p[q] += Math.sin(t * 5.2 - i * 1.1 + this.seed) * 26 * k; p[q + 1] += Math.sin(t * 7.9 - i * 1.5 + this.seed) * 12 * k; }
+    }
+    const main = this.len / K;
+    for (let r = 0; r < 9; r++) {
+      if (hook) { p[0] = hook.x; p[1] = hook.y; p[2] = hook.z; } p[H] = hand.x; p[H + 1] = hand.y; p[H + 2] = hand.z;
+      for (let i = 0; i < NP - 1; i++) this.#tie(i, i + 1, i < K ? main : tail, hook, false);
+      for (let i = 0; i < NP - 2; i++) if (i !== K - 1) this.#tie(i, i + 2, i < K ? main * 1.75 : tail * 1.3, hook, true); // it won't fold flat
+      for (let i = 0; i < NP; i++) { if (i === K || (i === 0 && hook)) continue; const q = i * 3, y = floor(p[q]) + THICK; if (p[q + 1] < y) { p[q + 1] = y; o[q] += (p[q] - o[q]) * 0.3; o[q + 2] += (p[q + 2] - o[q + 2]) * 0.3; o[q + 1] = y; } }
+    }
+  }
+  #tie(i, j, rest, hook, apart) {
+    const p = this.p, a = i * 3, b = j * 3, x = p[b] - p[a], y = p[b + 1] - p[a + 1], z = p[b + 2] - p[a + 2], d = Math.hypot(x, y, z) || 1e-6; if (apart ? d > rest : d < rest) return;
+    const wa = i === K || (i === 0 && hook) ? 0 : i === 0 ? 0.12 : 1, wb = j === K ? 0 : 1, w = wa + wb; if (!w) return; const k = (d - rest) / d / w * (apart ? 0.25 : 1);
+    p[a] += x * k * wa; p[a + 1] += y * k * wa; p[a + 2] += z * k * wa; p[b] -= x * k * wb; p[b + 1] -= y * k * wb; p[b + 2] -= z * k * wb;
+  }
+  at(i, out) { return out.set(this.p[i * 3], this.p[i * 3 + 1], this.p[i * 3 + 2]); }
+  #draw() { // a smooth tube through the points, a knot at the loose end
+    const { p, g } = this, P = g.attributes.position.array, N = g.attributes.normal.array, U = g.attributes.uv.array, c = _d, was = _s, tan = _p, n = _n, b = _g; let k = 0, w = 0, L = 0; n.set(0, 0, 0);
+    const at = (x, out) => { const i = Math.min(NP - 2, Math.floor(x)), f = x - i, a = Math.max(0, i - 1) * 3, q = i * 3, e = q + 3, d = Math.min(NP - 1, i + 2) * 3; const s = m => { const p0 = p[a + m], p1 = p[q + m], p2 = p[e + m], p3 = p[d + m]; return p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0))); }; return out.set(s(0), s(1), s(2)); };
+    for (let r = 0; r < RINGS; r++) {
+      const x = r / SUB; at(x, c); if (r) L += c.distanceTo(was); was.copy(c); at(Math.min(NP - 1, x + 0.25), tan); at(Math.max(0, x - 0.25), b); tan.sub(b).normalize();
+      if (!r) n.set(0.3, 0.2, 1); n.addScaledVector(tan, -n.dot(tan)).normalize(); b.crossVectors(tan, n);
+      const end = RINGS - 1 - r, thick = end === 0 ? 0.35 : end === 1 ? 1.5 : end === 2 ? 1.95 : end === 3 ? 1.35 : 1;
+      for (let j = 0; j <= ROUND; j++) { const a = j / ROUND * TAU, u = Math.cos(a), y = Math.sin(a), nx = n.x * u + b.x * y, ny = n.y * u + b.y * y, nz = n.z * u + b.z * y; N[k] = nx; P[k++] = c.x + nx * THICK * thick; N[k] = ny; P[k++] = c.y + ny * THICK * thick; N[k] = nz; P[k++] = c.z + nz * THICK * thick; U[w++] = j / ROUND * 3; U[w++] = L / PITCH; }
+    }
+    for (const a of ["position", "normal", "uv"]) g.attributes[a].needsUpdate = true;
+  }
 }
-const aim = (o, from, to) => { o.position.copy(from); o.quaternion.setFromUnitVectors(UP, to.clone().sub(from).normalize()); return o; };
 
 // ---------------------------------------------------------------- the driver
 function driver_() {
@@ -319,10 +390,33 @@ function driver_() {
   G.hang({ colour: "#7a6348", pins: [v(-0.06, 1.53, -0.075), v(-0.11, 1.47, -0.14)], width: [0.035, 0.045, 0.05], depth: [0.02, 0.02, 0.02], arc: 1.4, len: 0.58, rows: 10, cols: 3, folds: 3, seed: 8, hem: 0.08, lift: 0.5, ground: false });
   G.hang({ colour: "#5a4a3b", pins: [v(0, 1.02, -0.11), v(0, 0.95, -0.135)], width: [0.13, 0.14, 0.14], depth: [0.03, 0.035, 0.03], arc: 1.2, len: 0.3, rows: 6, cols: 12, folds: 5, seed: 5, hem: 0.05, lift: 0.25, ground: false, gust: 0.35 });
 
-  const L = hook(1.35), Rh = hook(1.35, "#b08a5c"); G.add2(L, Rh); G.hooks = [L, Rh];
-  G.aimHooks = (a, b) => { aim(L, J.haL, a); aim(Rh, J.haR, b); };
-  // when the plate is hooked the tip stays on its edge and the shaft slides in the hand
-  G.hookTo = (a, b) => { for (const [h, ha, tip] of [[L, J.haL, a], [Rh, J.haR, b]]) { aim(h, ha, tip); const d = tip.clone().sub(ha), n = d.length(); h.position.copy(tip).addScaledVector(d.normalize(), -Math.min(1.47, n + 0.1)); } };
+  // Two ropes, each with a hook on the end. On the worm the hooks bite the hide and he hangs off the ropes; on foot he carries them coiled, the hooks swinging.
+  const ropes = [new Rope(0.4), new Rope(2.9)], hooks = [hook(), hook()], fists = [0, 1].map(() => mesh(geo("wraps", wraps), ropeMat())), coils = [0, 1].map(() => mesh(geo("coiled", coiled), ropeMat()));
+  G.add2(...ropes.map(r => r.mesh), ...hooks, ...fists, ...coils); G.ropes = ropes;
+  const rig = { how: "carry", bite: [v(), v()], load: [0, 0], dir: v(0, 0, 1), out: 0, belt: false, lean: false }, HANDS = ["haL", "haR"], ELBOWS = ["elL", "elR"], SHOULDERS = ["shL", "shR"], ARM = [0, 1].map(i => { const R = models.driver.J, k = "LR"[i]; return R["sh" + k].distanceTo(R["el" + k]) + R["el" + k].distanceTo(R["wr" + k]) + 0.07 * G.size; });
+  const low = v(), basis = new THREE.Matrix4(), hy = v(), hz = v(), hx = v(), eye = v(), hold = v(); let ropeT = null;
+  G.extra = t => {
+    const dt = ropeT === null ? 0 : Math.max(0, Math.min(0.06, t - ropeT)); ropeT = t; low.set(0, -1, 0).applyQuaternion(G.getWorldQuaternion(_qw).invert());
+    const { how } = rig;
+    ropes.forEach((r, i) => {
+      const sgn = i ? -1 : 1, ha = J[HANDS[i]], h = hooks[i], a = rig.bite[i]; hold.copy(ha); if (rig.belt) hold.copy(J.hip).add(hx.set(sgn * 0.19, 0.02, -0.02));
+      fists[i].visible = how !== "carry"; coils[i].visible = how === "carry";
+      fists[i].position.copy(ha); fists[i].quaternion.setFromUnitVectors(UP, hy.copy(ha).sub(J[ELBOWS[i]]).normalize());
+      if (how === "ride") {
+        // the shank lies along the pull, the claw goes down into the hide and the point comes back under it
+        hy.copy(ha).sub(a).normalize(); hz.set(-a.x / 7, -1, 0).normalize(); hy.addScaledVector(hz, -0.16).normalize(); hz.addScaledVector(hy, -hz.dot(hy)).normalize(); hx.crossVectors(hy, hz); h.quaternion.setFromRotationMatrix(basis.makeBasis(hx, hy, hz));
+        eye.copy(a).addScaledVector(hy, SHANK).addScaledVector(hz, -BEND - 0.02); h.position.copy(eye);
+        const n = eye.distanceTo(ha), straight = ease((J[SHOULDERS[i]].distanceTo(ha) / ARM[i] - 0.8) / 0.17) * (rig.lean ? 1 : 0.4); /* only a lean draws a rope tight */ rig.load[i] += (straight - rig.load[i]) * (dt ? 1 - Math.exp(-dt * 9) : 1); const q = rig.load[i];
+        r.update(dt, { hook: eye, hand: ha, len: n * (1.08 - 0.071 * q), load: q, down: low, wind: G.wind, floor: x => a.y * (x / a.x) * (x / a.x), t });
+        return;
+      }
+      if (how === "cast") { eye.copy(ha).addScaledVector(rig.dir, rig.out); r.update(dt, { hook: eye, hand: ha, len: rig.out * 1.12, down: low, wind: G.wind, floor: () => -9, t }); }
+      else r.update(dt, { hook: null, hand: hold, len: how === "loose" ? 1.5 : 0.3, down: low, wind: G.wind, floor: how === "loose" ? () => -9 : () => 0.03, tail: how === "loose" ? 0.12 : 0.045, t });
+      r.at(0, eye); r.at(1, hy).sub(eye); if (how === "cast") hy.copy(rig.dir).negate(); if (hy.lengthSq() < 1e-8) hy.copy(low).negate(); hy.normalize(); hz.set(0, 0, 1).addScaledVector(hy, -hy.z); if (hz.lengthSq() < 0.05) hz.set(0, -1, 0).addScaledVector(hy, hy.y); hz.normalize(); hx.crossVectors(hy, hz);
+      h.position.copy(eye); h.quaternion.setFromRotationMatrix(basis.makeBasis(hx, hy, hz)); coils[i].position.copy(hold).add(hx.set(sgn * 0.01, 0.03, 0)); coils[i].quaternion.setFromUnitVectors(UP, hy.lerp(low.clone().negate(), 0.7).normalize());
+    });
+  };
+  const _qw = new THREE.Quaternion();
 
   // the thumper, strapped across the small of his back
   const th = new THREE.Group();
@@ -331,21 +425,11 @@ function driver_() {
   th.children[0].scale.set(0.9, 0.78, 0.9);
   G.thumper = th;
 
-  // on the worm: both hooks are bitten into the hide and he holds them by lines, so he can lean off one
-  const rope = soft("#54402a"), lines = [0, 1].map(() => { const m = mesh(geo("line", () => new THREE.CylinderGeometry(0.0085, 0.0085, 1, 6, 1, true)), rope); m.frustumCulled = false; G.add2(m); return m; });
-  const handles = [0, 1].map(() => { const m = mesh(geo("toggle", () => lathe([[0, -0.075], [0.019, -0.068], [0.014, -0.04], [0.016, 0.04], [0.019, 0.068], [0, 0.075]], 8)), soft("#8a6a44")); G.add2(m); return m; });
-  const planted = [0, 1].map(() => {
-    const g = mesh(geo("peg", () => merged([smoothTube([v(0, 0.3, 0), v(0, 0.08, 0), v(0, -0.04, 0.01), v(0, -0.08, 0.07), v(0, -0.03, 0.12)], 0.021, 14, 6), new THREE.TorusGeometry(0.045, 0.011, 5, 14).translate(0, 0.34, 0)])), steel());
-    G.add2(g); return g;
-  });
-  const onRope = x => { for (const o of [...lines, ...handles, ...planted]) o.visible = x; L.visible = Rh.visible = !x; };
-  onRope(false);
-
   const stance = () => ({ hip: v(0, 0.8, -0.18), up: v(0, 1, 0.14), look: 0.7, feet: [v(0.34, 0, 0.14), v(-0.34, 0, -0.1)], hands: [v(0.34, 1.02, 0.22), v(-0.34, 1.02, 0.22)], knee: [v(0.35, 0.1, 1), v(-0.35, 0.1, 1)] });
-  const free = () => { onRope(false); th.visible = true; for (const c of G.userData.cloths) c.ground = true; };
+  const free = (how = "carry") => { rig.how = how; rig.belt = false; th.visible = true; for (const c of G.userData.cloths) c.ground = true; };
   const flail = G.tumble;
-  G.tumble = k => { free(); flail(k); for (const [h, ha, el] of [[L, J.haL, J.elL], [Rh, J.haR, J.elR]]) aim(h, ha, ha.clone().multiplyScalar(2).sub(el)); };
-  G.rest = () => { free(); G.move(stance()); G.aimHooks(v(0.95, 1.5, 1.4), v(-0.95, 1.5, 1.4)); };
+  G.tumble = k => { free("loose"); flail(k); };
+  G.rest = () => { free(); G.move(stance()); };
 
   // Riding, as animated in blender/drift.py. held: seconds into a drift (0 when not drifting). since: seconds since he let go.
   // depth: how far into the lean. side: which way he leans, +1 is his left. turn: -1 to 1, steering right to left. strain: 0 to 1, about to lose it.
@@ -368,20 +452,11 @@ function driver_() {
     const shake = (n, k) => { const j = 3 + BONES.indexOf(n) * 4; _qa.set(a[j], a[j + 1], a[j + 2], a[j + 3]).normalize().premultiply(euler(k * Math.sin(t * 31 + j), k * 0.6 * Math.sin(t * 23 + j), k * Math.sin(t * 27 + j * 2))); a[j] = _qa.x; a[j + 1] = _qa.y; a[j + 2] = _qa.z; a[j + 3] = _qa.w; };
     if (held > 0.9 || strain > 0) { const k = (held > 0.9 ? 0.006 : 0) + strain * 0.03; shake("chest", k); shake("head", k * 1.4); shake("thighL", k * 0.5); shake("thighR", k * 0.5); }
     a[1] -= press * 70; G.turns(a);
-    onRope(true); th.visible = true; for (const c of G.userData.cloths) c.ground = false;
-    const A = anchors[0].x >= anchors[1].x ? anchors : [anchors[1], anchors[0]]; // his left hand has the left-hand hook
-    A.forEach((a, i) => {
-      const ha = i ? J.haR : J.haL, d = ha.clone().sub(a).normalize(), g = planted[i], m = lines[i];
-      g.position.copy(a); g.quaternion.setFromUnitVectors(UP, d.lerp(UP, 0.5).normalize());
-      const eye = v(0, 0.34, 0).applyQuaternion(g.quaternion).add(a), l = ha.clone().sub(eye), n = l.length();
-      m.position.copy(eye).addScaledVector(l, 0.5); m.scale.y = n; m.quaternion.setFromUnitVectors(UP, l.normalize());
-      handles[i].position.copy(ha); handles[i].quaternion.setFromUnitVectors(UP, l.clone().cross(Z).normalize());
-    });
+    rig.how = "ride"; rig.belt = false; rig.lean = held > 0.5; th.visible = true; for (const c of G.userData.cloths) c.ground = false;
+    const L = anchors[0].x >= anchors[1].x ? 0 : 1; rig.bite[0].copy(anchors[L]); rig.bite[1].copy(anchors[1 - L]); // his left hand has the left-hand hook
   };
   const _qa = new THREE.Quaternion();
 
-  // on foot, a hook carried low in each hand
-  const carry = () => { for (const [h, ha, k] of [[L, J.haL, 1], [Rh, J.haR, -1]]) aim(h, ha, ha.clone().add(v(k * 0.12, -0.25, -1))); };
   G.walk = (speed, t) => {
     free(); const low = [0, 1].map(i => sh => sh.clone().add(v((i ? -1 : 1) * 0.1, -0.5, 0.06))), idle = clipAt("idle", t);
     const last = G.walkT ?? t, dt = Math.max(0, Math.min(0.1, t - last)); G.walkT = t; G.going = (G.going || 0) + (speed - (G.going || 0)) * (1 - Math.exp(-dt * 7));
@@ -389,7 +464,6 @@ function driver_() {
     const tw = MOVES.walk.time, tj = MOVES.jog.time; G.step = (G.step || 0) + dt * go / (walkP * tw + (jogP * tj - walkP * tw) * run); // strides, counted by the ground covered, so feet never slide
     const a = mixRow(clipAt("walk", G.step * tw), clipAt("jog", G.step * tj), run);
     G.act(mixRow(idle, a, some), some < 0.02 ? { hands: low } : {});
-    carry();
   };
   // down on one knee, driving the thumper in with both hands
   G.kneel = k => {
@@ -398,19 +472,18 @@ function driver_() {
       feet: [{ p: mixV([0.14, 0, 0.02], [0.17, 0, 0.3]), q: euler(0, 0.1) }, { p: mixV([-0.13, 0, -0.04], [-0.13, 0.07, -0.47]), q: euler(1.25 * d, -0.05) }],
       hands: [0, 1].map(i => v((i ? -1 : 1) * 0.055, 1.16 - d * 0.16 - push * 0.3 - i * 0.04 * d, 0.3 + d * 0.16)),
       elbow: [v(1, -0.2, -0.5), v(-1, -0.2, -0.5)], knee: [v(0.25, 0, 1), v(-0.1, -0.45, 1)], pelvis: 0.3 });
-    th.visible = false; L.visible = Rh.visible = false;
+    th.visible = false; rig.belt = true; // both ropes on his belt while his hands are busy
   };
-  // gathers, flies with the hooks over his head, and lands hauling on them
+  // gathers, throws both hooks ahead of him, and lands hauling on them
   const LEAP = [
     { hip: [0, 0.6, -0.05], up: [0, 0.8, 0.55], fl: [0.14, 0, 0.3], fr: [-0.14, 0.02, -0.28], pl: 0.1, pr: 0.5, hl: [0.34, 0.62, -0.12], hr: [-0.34, 0.62, -0.12], aim: [0, -0.3, -1] },
     { hip: [0, 1.04, 0.05], up: [0, 1, 0.22], fl: [0.14, 0.36, 0.06], fr: [-0.12, 0.03, -0.42], pl: 0.6, pr: 1.1, hl: [0.3, 2.0, 0.0], hr: [-0.3, 2.0, 0.0], aim: [0, 0.7, -0.6] },
     { hip: [0, 1.08, 0], up: [0, 0.6, 0.8], fl: [0.16, 0.52, -0.6], fr: [-0.16, 0.7, -0.74], pl: 1.3, pr: 1.5, hl: [0.34, 1.65, 0.85], hr: [-0.34, 1.65, 0.85], aim: [0, -0.35, 1] },
     { hip: [0, 0.62, -0.2], up: [0, 0.86, 0.5], fl: [0.26, 0, 0.12], fr: [-0.26, 0, -0.26], pl: 0, pr: 0.2, hl: [0.3, 0.72, 0.42], hr: [-0.3, 0.72, 0.42], aim: [0, -0.75, 0.65] }];
   G.leap = k => {
-    free(); const x = clamp01(k) * (LEAP.length - 1), n = Math.min(LEAP.length - 2, Math.floor(x)), f = ease(x - n), a = LEAP[n], b = LEAP[n + 1], m = key => P3(a[key]).lerp(P3(b[key]), f), s = key => a[key] + (b[key] - a[key]) * f;
+    free("cast"); const x = clamp01(k) * (LEAP.length - 1), n = Math.min(LEAP.length - 2, Math.floor(x)), f = ease(x - n), a = LEAP[n], b = LEAP[n + 1], m = key => P3(a[key]).lerp(P3(b[key]), f), s = key => a[key] + (b[key] - a[key]) * f;
     G.move({ hip: m("hip"), up: m("up"), look: 0.75, feet: [{ p: m("fl"), q: euler(s("pl"), 0.1) }, { p: m("fr"), q: euler(s("pr"), -0.1) }], hands: [m("hl"), m("hr")], elbow: [v(1, -0.2, -0.4), v(-1, -0.2, -0.4)], knee: [v(0.25, 0, 1), v(-0.25, 0, 1)] });
-    const d = m("aim").normalize();
-    aim(L, J.haL, J.haL.clone().add(d)); aim(Rh, J.haR, J.haR.clone().add(d));
+    rig.dir.copy(m("aim")).normalize(); rig.out = 0.35 + 1.5 * ease((k - 0.3) / 0.5); // swung up, then thrown ahead of him
     for (const c of G.userData.cloths) c.ground = k < 0.2;
   };
   G.rest();

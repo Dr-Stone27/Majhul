@@ -29,7 +29,7 @@ const cast = new THREE.Group(); cast.visible = false; scene.add(cast);
 const drv = driver(); scene.add(drv);
 const P = { driver: drv, prophet: prophet(), raider: raider(), child: child() };
 const spots = { driver: [-4.6, 1.2, 0.12, true], prophet: [-1.3, 2.4, 0.12], child: [-2.65, 1.5, 0.3], raider: [0.55, 1.6, -0.45] };
-function stageCast() { for (const [k, [r, d, turn, back]] of Object.entries(spots)) { const p = P[k]; if (k !== "driver") cast.add(p); p.position.copy(at(r, d)); p.position.y -= 0.06; p.rotation.set(0, face(back ? away : away.clone().negate()) + turn, 0); p.visible = true; p.userData.body?.rotation.set(0, 0, 0); } drv.rest?.(); drv.aimHooks?.(v(0.95, 1.55, 1.35), v(-0.95, 1.55, 1.35)); }
+function stageCast() { for (const [k, [r, d, turn, back]] of Object.entries(spots)) { const p = P[k]; if (k !== "driver") cast.add(p); p.position.copy(at(r, d)); p.position.y -= 0.06; p.rotation.set(0, face(back ? away : away.clone().negate()) + turn, 0); p.visible = true; p.userData.body?.rotation.set(0, 0, 0); } drv.rest?.(); }
 const base = at(-25, 106), wd = away.clone().multiplyScalar(-0.62).addScaledVector(side, 0.78).normalize(), wb = v(0, 1, 0).cross(wd).normalize();
 const arc = [[29, 23], [20, 32], [7, 35], [-5, 29], [-11, 14], [-13, -8], [-14, -50], [-14, -122]].map(([a, y]) => base.clone().addScaledVector(wd, a).add(v(0, y, 0))), pts = new THREE.CatmullRomCurve3(arc, false, "centripetal").getSpacedPoints(180);
 let T = 0;
@@ -139,15 +139,15 @@ function frame(dt) {
 // ---------- how sharp, and how often ----------
 // sharp: 1 is every point the screen has, up to two each way. gap: the least time between two pictures, so the chip has time left over for the phone's own screens.
 // The light picture is timed once the desert stands (settle). After that both watch themselves: when pictures come late, something is given up within a second or two.
-const few = world.few, late = () => !lite ? 2.1 : gap < 30 ? 1.45 : 1.3; // a 90 Hz screen can only show 45 or 90, and 45 is fine
+const few = world.few, late = () => !lite ? 2.1 : gap < 30 ? 1.45 : 1.2; // a 90 Hz screen can only show 45 or 90, and 45 is fine
 let sharp = few && !lite ? 0.8 : 1, gap = lite ? 1000 / 30 : few ? 1000 / 60 : 0, shade = true;
 const most = () => Math.min(devicePixelRatio, W * H > 1.4e6 ? 1.5 : 2), least = lite ? 0.5 : 0.7;
 const shadows = on => { shade = on; world.sun.shadow.intensity = on ? 1 : 0; renderer.shadowMap.autoUpdate = on; }; // the number of lights and shaders stays the same, so nothing has to be rebuilt
 const softer = to => { const was = sharp; sharp = to; size(); return () => { sharp = was; size(); }; };
-let sum = 0, seen = 0, top = 0, fresh = 0, tried = null, stuck = false, misses = 0, good = 0, goes = 0; const given = []; // given: how to take back each thing given up
+let sum = 0, seen = 0, top = 0, fresh = 0, tried = null, stuck = false, slower = 0, misses = 0, good = 0, goes = 0; const given = []; // given: how to take back each thing given up
 function giveUp(mean) {
   const low = lite ? 0.5 / most() : 0.45;
-  if (lite && gap < 30) { const was = gap; gap = 1000 / 30; return () => { gap = was; }; }
+  if (lite && gap < 30) { const was = gap, had = sharp; gap = 1000 / 30; if (slower > sharp) { sharp = slower; size(); } return () => { gap = was; sharp = had; size(); }; } // half as many pictures leave time for sharper ones
   const soften = () => { tried = mean; return softer(Math.max(low, sharp * Math.min(0.85, Math.max(0.6, Math.sqrt((gap || 17) * 1.1 / mean))))); };
   if (sharp > low * 1.02 && !stuck) return soften();
   if (shade) { shadows(false); return () => shadows(true); }
@@ -163,15 +163,16 @@ function pace(ms) {
   else if (mean < due * 1.12 && given.length && ++good >= 20 && goes < 2) { good = 0; goes++; stuck = false; given.pop()(); } // smooth for a good while: try having it back
 }
 const back = () => { fresh = 8; sum = seen = top = 0; };
-// Draw the opening scene a few times, to the end, and see how long the chip takes. A sixtieth of a second needs it done in about half that; so does a thirtieth.
+// Draw the opening scene a few times, to the end, and see how long the chip takes. It should take a little over half the time there is, so the phone has the rest.
 function settle() {
   const gl = renderer.getContext(), px = new Uint8Array(4), run = (r, n) => { softer(r / most()); const draw = k => { for (let i = 0; i < k; i++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }; draw(1); const a = performance.now(); draw(n); return (performance.now() - a) / n; };
   const was = sharp, rough = run(1, 1), n = rough > 25 ? 2 : 6; const best = r => n > 2 ? Math.min(run(r, n), run(r, n)) : run(r, n), one = best(1), half = best(0.5), dots = Math.max(0.01, (one - half) / 0.75), rest = Math.max(0, one - dots);
   level.time = { one: +one.toFixed(1), half: +half.toFixed(1) }; sharp = was;
   if (!lite) { if (one > 24 && !/[?&]picture=/.test(location.search)) { if (remember()) { location.reload(); return false; } } size(); return true; } // even at its softest it would crawl: start again with the light one
   const fits = ms => Math.sqrt(Math.max(0, ms - rest) / dots);
-  if (fits(8) >= 1) { gap = 1000 / 60; sharp = Math.min(1, fits(8) / most(), 1.6 / most()); }
-  else { if (fits(16) < 0.6) shadows(false); sharp = Math.min(1, Math.max(0.55, Math.min(1.5, fits(16))) / most()); }
+  slower = Math.min(1, Math.max(0.55, fits(18)) / most()); // how sharp it can be at 30 a second
+  if (fits(9.5) >= 1.1) { gap = 1000 / 60; sharp = Math.min(1, fits(9.5) / most()); }
+  else { if (fits(18) < 0.6) shadows(false); sharp = slower; }
   size(); return true;
 }
 // The size comes from the page's own box, not the window: phones report the window late when they turn, or before their bars have moved.

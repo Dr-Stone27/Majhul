@@ -229,7 +229,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
       } else if (f.step === "leap") {
         coming.x += Math.sin(coming.head) * 22 * dt; coming.z += Math.cos(coming.head) * 22 * dt;
         const k = clamp(f.t / 0.9, 0, 1), d = drivee(), top = v(); worm.group.updateMatrixWorld(true);
-        const F = worm.place(d, comingFrame, 21.6, 0); top.copy(d.position); d.position.lerpVectors(f.p0, top, ease(k)); d.position.y += Math.sin(k * Math.PI) * 3.5; d.leap?.(k);
+        const F = worm.place(d, comingFrame, 21.6, 0); top.copy(d.position); d.position.lerpVectors(f.p0, top, ease(k)); d.position.y += Math.sin(k * Math.PI) * 3.5; d.leap?.(k); d.tick?.(G.clock);
         if (f.t > 1.3) { save.walked = true; save.walking = false; keep(); thumper.visible = false; bodyOf(comingFrame).on = false; start(0, { x: coming.x, z: coming.z, head: coming.head }); return; }
       }
     }

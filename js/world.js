@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { buildSwell, GLSL_SWELL } from "./land-swell.js";
 import { buildSky } from "./land-sky.js";
-import { level, solid, SHINE } from "./level.js";
+import { level, solid } from "./level.js";
 export { GLSL_SWELL };
 
 const N = 256;
@@ -136,7 +136,7 @@ export function buildWorld(scene) {
 
   // light
   const sun = new THREE.DirectionalLight("#ffdcae", 3.6);
-  sun.castShadow = true; sun.shadow.mapSize.setScalar(lite ? 768 : Math.min(innerWidth, innerHeight) < 600 ? 1024 : 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = lite ? 0.12 : 0.06;
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(lite ? 1024 : Math.min(innerWidth, innerHeight) < 600 ? 1024 : 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = lite ? 0.12 : 0.06;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight("#d9d3c2", "#a8703f", 1.15); scene.add(hemi);
 
@@ -268,7 +268,7 @@ export function buildWorld(scene) {
         col=mix(col,cHide,smoothstep(.08,.85,join+(nz.a-.5)*.5*step(.01,join))*.12);
         wn=normalize(wn);
         diffuseColor.rgb=col;`)
-      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);").replace("#include <opaque_fragment>", SHINE);
+      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
   }
   const sand = new THREE.Group(), turn = -Math.atan2(WIND.y, WIND.x), core = tile(0), ring = tile(CELLS / 4 - 1), ct = Math.cos(turn), st = Math.sin(turn); // rows run along the crests
   for (let k = 0; k < LEVELS; k++) { const m = new THREE.Mesh(k ? ring : core, sandMat), q = S0 * 2 ** k; m.scale.set(q, 1, q); m.rotation.y = turn; m.receiveShadow = true; m.frustumCulled = false; sand.add(m); }
@@ -297,8 +297,7 @@ export function buildWorld(scene) {
         vec2 jq=vec2((vR.x*.7+vR.z*.71)*.055,(vR.x*.71-vR.z*.7)*.055);
         float joint=1.-smoothstep(0.,.05,abs(vn(vec2(jq.x+vn(jq*2.)*.5,vR.y*.006))-.5)),joint2=1.-smoothstep(0.,.045,abs(vn(vec2(jq.y*1.7,vR.y*.009+4.))-.5));
         diffuseColor.rgb*=(.78+.36*b0)*(1.-clamp(g0,-.3,.6)*.55)*(1.-max(joint,joint2)*.3);
-        diffuseColor.rgb*=.92+.18*vn(vec2(jq.x*9.,vR.y*.11));`)
-      .replace("#include <opaque_fragment>", lite ? SHINE : "#include <opaque_fragment>");
+        diffuseColor.rgb*=.92+.18*vn(vec2(jq.x*9.,vR.y*.11));`);
   };
   for (let k = 0; k < 20; k++) {
     const R = 60 + rng() * 120, HH = 90 + rng() * 150, geo = new THREE.CylinderGeometry(R * 0.72, R, HH, lite ? 34 : small ? 60 : 88, lite ? 14 : small ? 22 : 30);

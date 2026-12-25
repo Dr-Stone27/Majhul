@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { height, GLSL_H, glslColour, noises } from "./world.js";
-import { level, solid, SHINE } from "./level.js";
+import { level, solid } from "./level.js";
 
 const geo = {}, tex = {};
 export async function loadProps() {
@@ -94,7 +94,7 @@ function makeRockMats() {
           wn+=(vec3(0.,na.y,-gx*na.x)*w.x+vec3(gz*nb.x,nb.y,0.)*w.y)*.95*(.4+.6*near)*wall+vec3(q.g-.5,(thin.g-.5)*.7,q.b-.5)*.7*wall;
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.55,.33,.16),smoothstep(.45,.85,wn.y)*.25);wn=normalize(wn);`)
         .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*vec3(.16,.11,.07)*(1.-max(0.,wn.y));")
-        .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);").replace("#include <opaque_fragment>", SHINE);
+        .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
       return;
     }
     s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + `varying vec3 vWP;varying vec3 vWN;
@@ -196,7 +196,7 @@ function makeRockMats() {
         col=mix(col,cLee,lee*.55);col*=1.+cos(ph)*rip*.07*near*(1.-lee);
         wn.xz+=W1*sin(ph)*rip*.1*near*(1.-lee);wn=normalize(wn);
         diffuseColor.rgb=col;`)
-      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);").replace("#include <opaque_fragment>", level.lite ? SHINE : "#include <opaque_fragment>");
+      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
   };
 }
 function skirtGeo(rock) {

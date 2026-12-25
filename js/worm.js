@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { GLSL_H, GLSL_SWELL, noises, glslColour, height, rng } from "./world.js";
-import { level, solid, SHINE } from "./level.js";
+import { level, solid } from "./level.js";
 
 const HOOK = 20, NF = 361, LIFT = 0.8, TILE = 44 / 6, TAU = Math.PI * 2;
 const url = n => new URL("../assets/" + n, import.meta.url).href;
@@ -16,7 +16,7 @@ const slide = s => ss(2, HOOK, s) * (1 - ss(HOOK + 2, HOOK + 30, s));
 let cache = null, pending = null;
 function load() {
   return pending ||= (async () => {
-    const tl = new THREE.TextureLoader(), tex = n => tl.loadAsync(url(n)).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = level.lite ? 2 : 8; return t; });
+    const tl = new THREE.TextureLoader(), tex = n => tl.loadAsync(url(n)).then(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = level.lite ? 4 : 8; return t; });
     const [gltf, nmap, dmap] = await Promise.all([new GLTFLoader().loadAsync(url(level.lite ? "worm_lite.glb" : "worm.glb")), tex("worm_n.jpg"), tex("worm_d.jpg")]);
     const geo = {}; gltf.scene.traverse(o => { if (o.isMesh) geo[o.name] = o.geometry; });
     const plain = (g, k) => { for (const n of ["position", "normal"]) { const a = g.attributes[n], out = new Float32Array(a.count * 3), m = n === "position" ? k : 1; for (let i = 0; i < a.count; i++) out.set([a.getX(i) * m, a.getY(i) * m, a.getZ(i) * m], i * 3); g.setAttribute(n, new THREE.BufferAttribute(out, 3)); } g.computeBoundingSphere(); return g; };
@@ -203,7 +203,7 @@ const LIGHT_COLOR = head => `
   col=mix(col,dustCol*.9,(1.-smoothstep(.5,2.1,edge))*smoothstep(.3,.9,upG)*.55);
   sandW=clamp(max(bury,lie),0.,1.);
   vec3 sandN=normalize(mix(Ng,normalize(vec3(vDn.x,1.,vDn.y)),clamp(bury*1.3,0.,1.)));
-  float lee=smoothstep(.02,.28,dot(sandN.xz,W1)), near=1.-smoothstep(18.,90.,dist), fine=(1.-smoothstep(6.,50.,dist))*(1.-lee), ph=dot(wp,W1)*5.4+na.g*4.+vUp.z, cf=sin(dot(wp,W1)*19.+na.b*5.+vUp.w)*fine;
+  float lee=smoothstep(.02,.28,dot(sandN.xz,W1)), near=1.-smoothstep(10.,45.,dist), fine=(1.-smoothstep(6.,34.,dist))*(1.-lee), ph=dot(wp,W1)*5.4+na.g*4.+vUp.z, cf=sin(dot(wp,W1)*19.+na.b*5.+vUp.w)*fine;
   vec3 sc=mix(dustCol,cLee,lee*.55)*(1.+(cos(ph)*.07*near*(1.-lee)+cf*.045)*(.5-.42*bury));
   sandN.xz+=W1*(sin(ph)*.13*near*(1.-lee)+cf*.46)*(.4-.34*bury)+(nb.ba-.5)*.3*near*bury; sandN=normalize(sandN);
 ` + (head ? `
@@ -229,7 +229,7 @@ function lightHide(uniforms, head) {
         .replace("#include <begin_vertex>", "vec3 transformed=bP;vWP=bP;vData=_data;vNw=bN;vTw=gRound;ground(bP);");
     s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour() + LIGHT_FRAG)
       .replace("#include <color_fragment>", LIGHT_COLOR(head))
-      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wnOut,0.)).xyz);").replace("#include <opaque_fragment>", SHINE)
+      .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wnOut,0.)).xyz);")
       .replace("#include <emissivemap_fragment>", head ? "totalEmissiveRadiance+=vec3(1.,.24,.05)*(glowW*glowW*.42+fleshW*.03)*(1.-sandW);" : "");
   };
   m.customProgramCacheKey = () => head ? "light-head" : "light-body";

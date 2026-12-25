@@ -295,7 +295,7 @@ export class Ride {
     this.lean = toward(this.lean, dz ? ease((h - 0.6) / 0.6) * (0.75 + 0.6 * dp) : 0, dz ? 14 : 6, dt);
     const strain = dz ? ease((this.danger - 0.62) / 0.38) : 0;
     d.ride({ anchors: W.edge.map(e => d.userData.body.worldToLocal(e.getWorldPosition(v3()))), t: this.t, held: dz ? Math.max(h, 1e-3) : 0, since: this.letGo, depth: dp, side: this.side, turn: clamp(-this.yaw / 0.24 + (this.wallow ? Math.sin(this.t * 7) * 0.5 : 0), -1, 1), strain, press: this.boost });
-    d.wind.copy(local(d, 4)).add(new THREE.Vector3(c.slip[4] * -0.12, 0, 0)); d.tick(this.t);
+    d.wind.copy(local(d, 4)).add(new THREE.Vector3(c.slip[4] * -0.12, 0, 0)); if (!(this.over > 2.1)) d.tick(this.t); // thrown: once, below, when he is where he will be
     // thrown: he goes over the side, and hauls himself back up if nobody restarts the ride
     d.visible = true;
     if (this.over > 0) {
