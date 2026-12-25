@@ -17,7 +17,9 @@ const BONES = ["hip", "chest", "head", "thighL", "shinL", "footL", "thighR", "sh
 const mats = new Map();
 export function mat(c, o = {}) { const k = c + JSON.stringify(o); if (!mats.has(k)) mats.set(k, solid({ color: c, roughness: 0.95, flatShading: true, ...o })); return mats.get(k); }
 const soft = (c, o = {}) => mat(c, { flatShading: false, ...o });
-function mesh(g, m) { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o; }
+// Things with a picture on them (the ropes) keep a shadow material to themselves. Sharing the common one, they had it made again in the middle of a ride.
+const roped = new THREE.MeshDepthMaterial();
+function mesh(g, m) { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; if (m.map) o.customDepthMaterial = roped; return o; }
 
 // ---------------------------------------------------------------- models
 const models = {};
@@ -511,7 +513,7 @@ export function prophet() {
   G.add2(st);
   G.follow(() => { st.position.copy(G.J.haR); st.rotation.set(0.04, 0, 0.05); });
   G.rest = () => pose(G, { ...POSES.stand, hands: [[0.3, 0.88, 0.1], [-0.33, 1.14, 0.24]], elbow: [[1, -0.3, -0.6], [-1, -0.7, -0.3]] });
-  G.live = t => { const k = G.size, a = clipAt("idle", t * 0.8).slice(); for (const i of [9, 24]) { a[i] *= 0.62; a[i + 3] *= 0.25; } /* feet under the robe */ G.act(a, { hands: [sh => v(0.3 * k, 0.9 * k + Math.sin(t * 1.5) * 0.008, 0.1), v(-0.33 * k, 1.14 * k, 0.24 * k)], elbow: [v(1, -0.3, -0.6), v(-1, -0.7, -0.3)], yaw: Math.sin(t * 0.37) * 0.22 }); };
+  G.live = t => { const k = G.size, a = clipAt("idle", t * 0.8).slice(); for (const i of [9, 24]) { a[i] *= 0.62; a[i + 3] *= 0.25; } /* feet under the robe */ G.act(a, { hands: [sh => { const h = G.sight || 0; return v((0.3 + 0.16 * h) * k, (0.9 + 1.0 * h) * k + Math.sin(t * 1.5) * 0.008, 0.1 + 0.26 * h); }, v(-0.33 * k, 1.14 * k, 0.24 * k)], elbow: [v(1, -0.3, -0.6), v(-1, -0.7, -0.3)], yaw: Math.sin(t * 0.37) * 0.22 }); };
   G.rest(); return G;
 }
 

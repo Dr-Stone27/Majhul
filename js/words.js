@@ -85,12 +85,12 @@ export const UI = {
   drift: "Drift", hold: "Hold", tap: "Tap", full: "For the whole screen: Share, then Add to Home Screen.",
   raidersLeft: n => n === 1 ? "1 raider left" : n + " raiders left", asks: "Who was the rider?", yourName: "Your name", mine: "That was me"
 };
-export const RIDE_NAMES = ["The call", "The boarding", "The pass", "The other worm", "The storm", "The ship"];
-export const GOALS = ["Turn the worm north, toward the ship.", "Keep the raiders off the prophet.", "Get through the pass.", "Keep clear of the other rider.", "Follow the drum through the storm.", "Cut the four cables."];
+export const RIDE_NAMES = ["The call", "The boarding", "The sight", "The other worm", "The storm", "The ship"];
+export const GOALS = ["Turn the worm north, toward the ship.", "Keep the raiders off the prophet.", "Remember what he saw.", "Keep clear of the other rider.", "Follow the drum through the storm.", "Cut the four cables."];
 export const BEFORE = [
   ["He stood and called the worm.", "The desert knelt for him.", "It came to his feet like a dog", "and waited while he climbed."],
   ["A hundred men climbed its back.", "He did not turn his head.", "He lifted one hand", "and they were gone."],
-  ["He came to the mountains", "and asked them to move.", "The mountains stepped aside", "and bowed as he went by."],
+  ["The road split in two.", "He lifted one hand", "and saw which side was death.", "Then he took the other."],
   ["Death rose up beside him", "in a red hood.", "He did not run from it.", "He walked, and it fell behind."],
   ["The sky fell on the world.", "He shut his eyes", "and saw straight through it.", "Nobody had to tell him the way."],
   ["The sky-house held the old one", "in ropes of iron.", "He raised his hand to the ropes", "and the ropes were afraid."]
@@ -105,6 +105,12 @@ export const AFTER = [
 export const LAST = n => ["He stood and called the worm.", [n, " brought it to him."], "He threw a hundred men from its back.", [n, " leaned until they fell."], "He outran death.", [n, " was the rider."]];
 export const CREW_END = ["None of your people rode to the end.", "One of your people rode to the end.", "Two of your people rode to the end.", "All three of your people rode to the end."];
 export const LINES = {
+  sees: "He sees what waits. Remember it.", now: ["Now ride it. Steer with the left and right arrows.", "Now ride it. Steer with your left thumb."], again: ["He sees it again. Press Space to skip.", "He sees it again. Tap Drift to skip."],
+  sees_clear: "This way is open. Remember which side.", sees_open: "This way is open. It takes a drift.", sees_closed: "This way ends. Take the other side.", sees_raiders: "Raiders wait on this way. Be ready.",
+  sees_half: "One side falls. Keep to the other.", sees_weave: "One side falls, then the other.", sees_toll: "This way costs you somebody.", sees_roll: "The sand rolls in. Cross at its low end.",
+  aboard: ["Raiders on the tail. Press S to shout, then drift.", "Raiders on the tail. Tap Shout, then drift."], loose: "They're gone.", taken: "Raiders took one of your people.", stones: "The rocks took one of your people.", bricks: "The wall took one of your people.", roll: "The sand threw one of your people.",
+  run: ["Press S on open sand. The worm runs.", "Tap Shout on open sand. The worm runs."],
+  ahead: "{n} s ahead of your best.", behind: "{n} s behind your best.",
   walk: ["Hold Space to walk to the crest.", "Hold to walk to the crest."],
   plant: ["Hold Space to plant the stake.", "Hold to plant the stake."],
   listen: "Now wait. The beat calls the worm.",
@@ -127,7 +133,6 @@ export const LINES = {
   bend: ["Now steer {side} and hold Space.", "Now slide {side} and hold Drift."],
   round: "Hold it round the bend.",
   other_way: ["The other way. Steer {side}.", "The other way. Slide {side}."],
-  through: "Stay between the walls.",
   beside: "Another rider is coming alongside.",
   charge: "It's coming from the {side}. Steer {away} and drift.",
   drum: "Drum on your {side}. Steer toward it.", drumon: "Good. Hold this course.",
@@ -139,7 +144,8 @@ export const LINES = {
 export const GONE = "You lost one of your people.";
 export const SLIPPING = { child: "The child is slipping. Let go.", prophet: "The prophet is slipping. Let go." };
 export const LOSS = {
+  fell: "That way ends. Take the other side.", left: "You left the way. Stay between the walls.", stone: "You hit the rock. Turn toward your way sooner.", under: "That side falls. Keep to the other.", both: "One side falls, then the other.", sank: "The sand opens there. Take the other side.", opened: "The sand opens there. Keep to the other side.",
   prophet: "The prophet fell. Shout before you drift.", child: "The child fell. Shout before you drift.", overheld: "You held too long. Let go sooner.",
-  reached: "Raiders reached the prophet. Drift sooner.", crash: "You hit the rock. Drift with the bend.", early: "You turned too soon. Wait for the bend.", wide: "Steering alone is too wide here. Drift round the bend.", struck: "The other worm struck you. Drift away sooner.",
-  missed: "You missed the way through. Follow the bend.", storm: "You lost the drum. Steer toward its side."
+  reached: "Raiders reached the prophet. Drift sooner.", crash: "You hit the rock. Drift with the bend.", wide: "Steering alone is too wide here. Drift round the bend.", struck: "The other worm struck you. Drift away sooner.",
+  storm: "You lost the drum. Steer toward its side."
 };

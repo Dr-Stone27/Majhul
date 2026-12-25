@@ -1,8 +1,9 @@
 // The six rides as plain data. game.js reads the beats in order.
 // A beat waits `after` seconds, does what it names, then waits for `until`.
 //   cp: restart from here after a loss.  say: a line, kept up until `until` is met.
-//   until: steer | shout | lean | north | raiders | pass | dodge | leg | cables
+//   until: steer | shout | lean | north | raiders | sight | dodge | leg | cables
 // Headings are radians; positive `turn` or `dir` means to the driver's right.
+import { LOOKS } from "./course.js";
 export const RIDES = [
   { mood: "dawn", at: [300, -120], beats: [
     { cp: true, after: 4, say: "steer", until: "steer" },
@@ -18,10 +19,8 @@ export const RIDES = [
     { cp: true, after: 7, raiders: 4, say: "raiders", until: "raiders", limit: 55 },
     { after: 2.5 }
   ] },
-  { mood: "noon", at: [-1700, 900], beats: [
-    { cp: true, after: 6, pass: { lead: 160, radius: 88, angle: 1.1, dir: 1, out: 60, wall: 34 }, say: "rock", until: "pass" },
-    { cp: true, after: 5, pass: { lead: 160, radius: 70, angle: 1.4, dir: -1, out: 60, wall: 32 }, say: "rock", until: "pass" },
-    { cp: true, after: 5, pass: { lead: 160, radius: 62, angle: 1.5, dir: 1, out: 70, wall: 30 }, say: "rock", until: "pass" },
+  { mood: "noon", at: [-1700, 900], beats: [ // which stretches he sees at a time: course.js has the stretches
+    ...LOOKS.map((sight, i) => ({ cp: true, after: i ? 0.6 : 4, sight, until: "sight" })),
     { after: 2 }
   ] },
   { mood: "gold", at: [900, -1800], beats: [
@@ -46,5 +45,6 @@ export const RIDES = [
     { cp: true, after: 4, raiders: 3, say: "raiders", until: "raiders", limit: 60 },
     { cp: true, after: 4, until: "cables", n: 3 },
     { cp: true, after: 3, until: "cables", n: 4 }
-  ] }
+  ] },
+  { mood: "noon", at: [0, 0], beats: [] } // today's ride: filled in when it sets off
 ];

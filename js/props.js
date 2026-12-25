@@ -2,18 +2,17 @@
 // Shapes are built by blender/props.py into assets/props.glb; materials and movement are here.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { height, GLSL_H, GLSL_FULL, glslColour, noises } from "./world.js";
+import { height, GLSL_H, GLSL_FULL, glslColour, noises, WIND } from "./world.js";
 import { level, solid } from "./level.js";
 
-const geo = {}, tex = {};
+const geo = {}, tex = {}, WINDX = WIND.x, WINDZ = WIND.y;
 export async function loadProps() {
   if (geo.rock0) return;
   const url = f => new URL("../assets/" + f, import.meta.url).href, tl = new THREE.TextureLoader();
-  const [gltf] = await Promise.all([new GLTFLoader().loadAsync(url("props.glb")), ...["rock", "rock_n", "hull", "hull_n"].map(async k => {
+  const [gltf, places] = await Promise.all([new GLTFLoader().loadAsync(url("props.glb")), new GLTFLoader().loadAsync(url("places.glb")), ...["rock", "rock_n", "hull", "hull_n"].map(async k => {
     const t = tex[k] = await tl.loadAsync(url("props_" + k + ".jpg")); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; // numbers, not colours: left undecoded
   })]);
-  gltf.scene.updateMatrixWorld(true);
-  gltf.scene.traverse(o => {
+  for (const { scene } of [gltf, places]) { scene.updateMatrixWorld(true); scene.traverse(o => {
     if (!o.isMesh) return;
     const g = new THREE.BufferGeometry(), src = o.geometry, n = src.attributes.position.count;
     const pos = new Float32Array(n * 3), nor = src.attributes.normal && new Float32Array(n * 3), col = new Float32Array(n * 3), v = new THREE.Vector3();
@@ -25,7 +24,7 @@ export async function loadProps() {
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); if (nor) g.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
     g.userData = o.userData;
     g.setIndex(src.index); g.computeBoundingSphere(); geo[o.name] = g;
-  });
+  }); }
   for (let k = 0; k < 4; k++) { geo["rock" + k].boundingSphere.set(new THREE.Vector3(0, 0.4, 0), 2.2); geo["skirt" + k] = skirtGeo(geo["rock" + k]); }
 }
 
@@ -159,12 +158,7 @@ function makeRockMats() {
       .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
   };
   // the sand banked against the foot: it follows the real dunes, with the same colours and ripples as the ground
-  skirtMat = solid({ roughness: 1, metalness: 0 });
-  skirtMat.onBeforeCompile = s => {
-    const C = h => ({ value: new THREE.Color(h) });
-    Object.assign(s.uniforms, NOISE(), { cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c") });
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + "attribute float aT,aFoot;varying vec3 vWP;varying vec2 vB;varying vec3 vK;")
-      .replace("#include <begin_vertex>", `
+  skirtMat = sandLike("attribute float aT,aFoot;", `
         float R=length(modelMatrix[0].xyz);
         vec2 dir=normalize((mat3(modelMatrix)*vec3(position.x,0.,position.z)).xz);
         float wide=R*.65+7.,d=aFoot*R*.8+aT*(wide+(1.-aFoot)*R*.6);
@@ -173,7 +167,16 @@ function makeRockMats() {
         float top=(1.6+R*.13)*(1.+wind*1.1)*(.6+.8*vn(wxz*.07));
         float q=1.-aT;
         float y=H(wxz)+top*q*q*q+.06-.7*smoothstep(.8,1.,aT);
-        vB=dir*(-3.*top*q*q/(wide));
+        vB=dir*(-3.*top*q*q/(wide));`);
+}
+// Sand that leans on something: the ground's own colours and ripples on a shape of its own. `at` works out wxz, y, and vB, the slope that is added to the sand's
+function sandLike(decl, at) {
+  const mat = solid({ roughness: 1, metalness: 0 }); mat.customProgramCacheKey = () => "sand" + at.length;
+  mat.onBeforeCompile = s => {
+    const C = h => ({ value: new THREE.Color(h) });
+    Object.assign(s.uniforms, NOISE(), { cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c") });
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + decl + "varying vec3 vWP;varying vec2 vB;varying vec3 vK;")
+      .replace("#include <begin_vertex>", `${at}
         vWP=vec3(wxz.x,y,wxz.y);${!level.sand ? "float h0=H(wxz);vB-=vec2(h0-H(wxz+vec2(.6,0.)),h0-H(wxz+vec2(0.,.6)))/.6;vK=vec3(vn(wxz/47.)*.7+vn(wxz/9.)*.3,vn(wxz/6.5)*9.+vn(wxz/19.)*14.,mix(.28,1.15,smoothstep(.22,.68,vn(wxz/17.+3.)*.65+vn(wxz/5.3+8.)*.35)));" : "vK=vec3(0.);"}
         vec3 transformed=(inverse(modelMatrix)*vec4(vWP,1.)).xyz;`);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(level.sand) + "varying vec3 vWP,vK;varying vec2 vB;uniform vec3 cA,cB,cLee;")
@@ -195,7 +198,7 @@ function makeRockMats() {
         wn.xz+=W1*sin(ph)*rip*.1*near*(1.-lee);wn=normalize(wn);
         diffuseColor.rgb=col;`)
       .replace("#include <normal_fragment_maps>", "normal=normalize((viewMatrix*vec4(wn,0.)).xyz);");
-  };
+  }; return mat;
 }
 function skirtGeo(rock) {
   const A = 64, K = 6, p = rock.attributes.position, foot = new Array(A).fill(0);
@@ -220,6 +223,68 @@ export function rock({ r = 20, h = 60, seed = 1 } = {}) {
   turn.rotation.y = hash(seed + 5) * Math.PI * 2; turn.add(m, s); g.add(turn);
   g.radius = r; g.shape = k;
   return g;
+}
+
+// ---------------- the dead town ----------------
+// Shapes from blender/places.py. A whole quarter of it is four or five draws: every house of a kind goes out together.
+let clayMat, bankMat; const UP = new THREE.Vector3(0, 1, 0), HOUSE = [[5, 4], [5.2, 4.5], [5.5, 4.2], [3.6, 3.6]]; // half sizes, for the sand banked against them
+function makeClay() {
+  clayMat = std({ roughness: 1 });
+  clayMat.onBeforeCompile = s => {
+    Object.assign(s.uniforms, NOISE());
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vCP,vCN;")
+      .replace("#include <fog_vertex>", `#include <fog_vertex>
+        vFogDepth*=.8;vec4 cw=vec4(transformed,1.);vec3 cn=objectNormal;
+        #ifdef USE_INSTANCING
+        cw=instanceMatrix*cw;cn=mat3(instanceMatrix)*cn;
+        #endif
+        vCP=(modelMatrix*cw).xyz;vCN=mat3(modelMatrix)*cn;`);
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(false) + "varying vec3 vCP,vCN;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        float cd=length(cameraPosition-vCP),close=1.-smoothstep(14.,70.,cd);vec3 cw3=normalize(vCN);
+        vec4 n1=vn4(vec2(vCP.x+vCP.z,vCP.y*1.3)*.55),n2=vn4(vec2(vCP.x-vCP.z,vCP.y*3.4)*1.9); // patched plaster, and the straw and courses under it
+        diffuseColor.rgb*=.84+.32*n1.r;diffuseColor.rgb*=1.+(n2.g-.5)*.24*close;`)
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*vec3(.17,.12,.08)*(1.-max(0.,cw3.y));");
+  };
+  bankMat = sandLike("attribute vec2 aS;", "vec2 wxz=position.xz;float y=H(wxz)+position.y;vB=aS;");
+}
+function many(name, mat, list) { // list: [Matrix4]
+  const m = new THREE.InstancedMesh(geo[name], mat, list.length); list.forEach((q, i) => m.setMatrixAt(i, q)); m.computeBoundingSphere(); m.castShadow = m.receiveShadow = true; return m;
+}
+// spots: [{ x, z, turn, kind, size }] in the world. Add the group to the scene and leave its transform alone
+export function town(spots) {
+  if (!clayMat) makeClay(); const g = new THREE.Group(), by = [[], [], [], []], pos = [], sl = [], idx = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), N = 20, RINGS = [[-0.5, 1], [1.1, 0.62], [3.2, 0.2], [6.2, 0], [7, -0.35]];
+  for (const o of spots) {
+    const [hx, hz] = HOUSE[o.kind], c = Math.cos(o.turn), s = Math.sin(o.turn), size = o.size || 1; let low = 1e9, sum = 0;
+    for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const h = height(o.x + (hx * a * c + hz * b * s) * size, o.z + (hz * b * c - hx * a * s) * size); low = Math.min(low, h); sum += h / 4; }
+    const y = o.y = low * 0.6 + sum * 0.4 - 0.5; by[o.kind].push(m.compose(p.set(o.x, y, o.z), q.setFromAxisAngle(UP, o.turn), sc.setScalar(size)).clone());
+    const at = pos.length / 3, tall = 1.5 + hash(o.x * 0.13 + o.z * 0.07) * 1.6;
+    RINGS.forEach(([out, k], r) => { for (let i = 0; i < N; i++) {
+      const a = i / N * Math.PI * 2, u = Math.cos(a), w = Math.sin(a), e = Math.max(Math.abs(u) / hx, Math.abs(w) / hz), lx = (u / e + u * out) * size, lz = (w / e + w * out) * size, dx = u * c + w * s, dz = w * c - u * s;
+      const wind = 1 + 0.9 * Math.max(0, -(dx * WINDX + dz * WINDZ)), next = RINGS[Math.min(4, r + 1)], fall = r < 4 ? tall * wind * (k - next[1]) / (next[0] - out) : 0;
+      pos.push(o.x + lx * c + lz * s, tall * wind * k + (r === 4 ? -0.3 : 0.05), o.z + lz * c - lx * s); sl.push(-dx * fall, -dz * fall);
+    } });
+    for (let r = 0; r < 4; r++) for (let i = 0; i < N; i++) { const a = at + r * N + i, b = at + r * N + (i + 1) % N; idx.push(a, b, a + N, b, b + N, a + N); }
+  }
+  const rows = by.map((l, k) => { if (!l.length) return null; const h = many("house" + k, clayMat, l); g.add(h); return h; });
+  const b = new THREE.BufferGeometry(); b.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); b.setAttribute("aS", new THREE.Float32BufferAttribute(sl, 2)); b.setAttribute("normal", new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); b.setIndex(idx);
+  b.computeBoundingSphere(); b.boundingSphere.radius += 60; const bank = new THREE.Mesh(b, bankMat); bank.receiveShadow = true; g.add(bank);
+  // only the first n are drawn: listed from the far end, the houses you have passed cost nothing
+  g.userData.keep = n => { if (g.userData.kept === n) return; g.userData.kept = n; const c = [0, 0, 0, 0]; for (let i = 0; i < n; i++) c[spots[i].kind]++; rows.forEach((h, k) => { if (h) { h.count = c[k]; h.visible = c[k] > 0; } }); b.setDrawRange(0, n * 480); bank.visible = n > 0; }; return g;
+}
+// one piece that moves by itself: "tower", or "post", a wind catcher
+export function piece(name) { if (!clayMat) makeClay(); return part(name, clayMat); }
+
+// ---------------- the ship that fell before ----------------
+let wreckMat, wreckRound;
+const rusty = m => { m.color.set("#e2b28e"); return m; };
+export function wreck() { // our own ship, smaller and long dead, on its side with its belly to the wind. Origin on the ground under its middle, its length along z
+  wreckMat ||= rusty(makeShipMat()); wreckRound ||= rusty(makeShipMat(true));
+  const g = new THREE.Group(), body = new THREE.Group(); body.add(part("ship_hull", wreckMat), part("ship_round", wreckRound)); body.scale.setScalar(0.56); body.rotation.set(0.1, 0, 1.22, "YXZ"); body.position.set(6, 10, 2); g.add(body); return g;
+}
+export function ribs(list) { // [{ x, z, turn, size, sink }]: turn 0 leans toward +x
+  wreckMat ||= rusty(makeShipMat()); const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+  return many("rib", wreckMat, list.map(o => m.compose(p.set(o.x, height(o.x, o.z) - (o.sink || 0), o.z), q.setFromAxisAngle(UP, o.turn), s.setScalar(o.size || 1)).clone()));
 }
 
 // ---------------- the ship ----------------

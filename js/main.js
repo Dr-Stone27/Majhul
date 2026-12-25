@@ -84,24 +84,30 @@ const stage = {
     p.y = Math.max(p.y, height(p.x, p.z) + 1);
     const g = camT++ ? 1 - Math.exp(-dt * rate) : 1; cam.position.lerp(p, g); look.lerp(t, g); cam.lookAt(look);
   },
-  quiet() { shot = "quiet"; fill.intensity = 1.5; fill.target.position.copy(O); fill.position.copy(O).addScaledVector(away, -6).addScaledVector(side, -5).add(v(0, 5, 0)); cast.visible = false; ride.group.visible = false; worm.group.visible = false; ctl.enabled = false; world.clearDust(); world.setShadow(26); fov(40); camT = 0; }
+  quiet() { shot = "quiet"; fill.color.set("#c9c4d6"); fill.intensity = 1.5; fill.target.position.copy(O); fill.position.copy(O).addScaledVector(away, -6).addScaledVector(side, -5).add(v(0, 5, 0)); cast.visible = false; ride.group.visible = false; worm.group.visible = false; ctl.enabled = false; world.clearDust(); world.setShadow(26); fov(40); camT = 0; }
 };
 
-const seat = new THREE.Object3D();
+const seat = new THREE.Object3D(), sunDir = v(0, 0, 0), SUNAT = [-0.12, 0.19]; let sunSet = false;
 let blind = false; // tests can run the game without drawing it
 const game = createGame({ scene, world, worm, ride, cam, stage, calm, params: new URLSearchParams(location.search) });
 
+let looking = null, seeLabel = "";
 function frame(dt) {
   T += dt; game.update(dt);
+  const can = game.canLook; if (can !== looking) { looking = can; if (can) document.body.dataset.look = ""; else delete document.body.dataset.look; const day = game.run?.mode === "day", f = document.body.classList.contains("fingers"), key = day + "/" + f; if (can && key !== seeLabel) { seeLabel = key; $("#b-see").replaceChildren("See again", ...(day ? [Object.assign(document.createElement("small"), { textContent: "+5 s" })] : []), ...(f ? [] : [Object.assign(document.createElement("kbd"), { textContent: "E" })])); } }
   const live = !game.paused; ride.shut = game.state === "title"; // the raw plate stays closed on the title
+  if (ride.shut) { worm.still.x = 1; worm.still.y += dt * 0.5; if (!sunSet) { const h = ride.head + Math.PI - SUNAT[0]; world.lowSun(sunDir.set(Math.sin(h), Math.tan(SUNAT[1]), Math.cos(h))); sunSet = true; } } // low, a little right of the rider, seen from the front
+  else { if (sunSet) { world.lowSun(null); sunSet = false; } if (!mix) worm.still.x = 0; }
   if (shot === "ride") {
+    for (const q of ride.people) if (q.kind === "prophet") q.up.sight = (q.up.sight || 0) + (game.sight.hand - (q.up.sight || 0)) * Math.min(1, dt * 7); // his hand goes up, and comes down again
     const s = game.state;
     if (s === "ride") {
       const f = ride.render(live ? dt : 0, cam);
       // the cables are cut: stand well back and watch the ship come down
       if (game.end) { const h = game.ship?.position || f, p = v(h.x - 190, 0, h.z + 110); p.y = height(p.x, p.z) + 24; const g0 = height(h.x, h.z); for (let k = 0.15; k < 0.95; k += 0.08) p.y = Math.max(p.y, g0 + Math.min(110, (height(h.x + (p.x - h.x) * k, h.z + (p.z - h.z) * k) + 4 - g0) / k)); /* nothing between you and where it lands */ if (!endShot) endShot = cam.position.clone(); endShot.lerp(p, 1 - Math.exp(-dt * 0.9)); cam.position.copy(endShot); look.lerp(v(h.x, h.y + 40, h.z), 1 - Math.exp(-dt * 1.6)); fov(50); const q = game.end - 5.3; if (q > 0 && q < 1.6 && !calm) { const s = (1.6 - q) ** 2 * 0.35; cam.position.y += Math.sin(q * 60) * s; cam.position.x += Math.sin(q * 47) * s; } cam.lookAt(look); world.dustMat.uniforms.see.value = 0; }
+      else if (game.sight.now && game.sight.busy() && game.sight.now.phase !== "white") { endShot = null; mix = null; const p = game.sight.camera(cam, dt); ride.camSet = false; world.update(live ? dt : 0, cam, p); }
       else { endShot = null; look.copy(f); focus.copy(f); mixIn(dt); }
-      world.update(live ? dt : 0, cam, f);
+      if (!game.sight.busy() || game.sight.now.phase === "white") world.update(live ? dt : 0, cam, f);
     } else {
       // title, verses: the worm going about its day, seen from a way off
       const f = ride.render(dt, dummy).clone(); if (!calm) camT += dt;
@@ -111,7 +117,7 @@ function frame(dt) {
         const p = v(f.x + fx * 5.8 + fz * (1.75 + sway), 0, f.z + fz * 5.8 - fx * (1.75 + sway)), solid = (x, z, s) => { worm.place(seat, ride.frame, s); return Math.max(seat.position.y, height(x, z) + (world.swell?.(x, z) || 0)); };
         const under = solid(p.x, p.z, 15.8); let g = Math.max(under + 0.8, f.y + 0.95); for (const k of [0.35, 0.55, 0.75]) g = Math.max(g, f.y + 0.3 + (solid(f.x + (p.x - f.x) * k, f.z + (p.z - f.z) * k, 21.6 - 5.8 * k) + 0.2 - f.y - 0.3) / k);
         titleY = camT > 0.05 ? titleY + (g - f.y - titleY) * Math.min(1, dt * 3) : g - f.y; p.y = Math.max(f.y + titleY, under + 0.45);
-        focus.copy(f); fill.intensity = 1.7; fill.target.position.copy(f); fill.position.set(f.x + fx * 6 + fz * 5, f.y + 5, f.z + fz * 6 - fx * 5); cam.position.copy(p); look.set(f.x - fx * 3 - fz * 0.95, f.y + 1.35, f.z - fz * 3 + fx * 0.95); cam.lookAt(look); world.dustMat.uniforms.see.value = 0.35; world.update(dt, cam, f);
+        focus.copy(f); fill.color.set("#ffc083"); fill.intensity = 2.6; fill.target.position.copy(f); fill.position.set(f.x + fx * 1.2 + fz * 6, f.y + 4, f.z + fz * 1.2 - fx * 6); /* the sun's own side, so its light wraps round him and along the hide */ cam.position.copy(p); look.set(f.x - fx * 3 - fz * 0.95, f.y + 1.35, f.z - fz * 3 + fx * 0.95); cam.lookAt(look); world.dustMat.uniforms.see.value = 0.35; world.update(dt, cam, f);
       } else {
       fov(36); fill.intensity = 0;
       const a = ride.head + Math.PI * 0.72 + Math.sin(camT * 0.05) * 0.25, p = v(f.x + Math.sin(a) * 52, 0, f.z + Math.cos(a) * 52); p.y = Math.max(height(p.x, p.z) + 3, f.y + 17); for (let k = 0.1; k < 0.95; k += 0.1) p.y = Math.max(p.y, f.y + 2 + (height(f.x + (p.x - f.x) * k, f.z + (p.z - f.z) * k) + 4.5 - f.y - 2) / k);
@@ -141,6 +147,7 @@ function frame(dt) {
 // pace.js decides; here it is carried out. The number of lights and shaders never changes, so nothing has to be rebuilt in the middle of a ride.
 const small = Math.min(innerWidth, innerHeight) < 600; let gap = 0; // gap: the least time between two pictures, so a phone's chip has time left over for its own screens
 let W = innerWidth, H = innerHeight, drawn = "";
+document.body.classList.toggle("plain", level.n < 3);
 const pace = new Pace(level.n, marks(W, H, devicePixelRatio), {
   change(s) { gap = small || s.gap > 17 ? s.gap : 0; world.air(s.air); world.sun.shadow.intensity = s.shade ? 1 : 0; renderer.shadowMap.autoUpdate = s.shade; draw(); },
   weak() { if (level.n > 1) note({ cap: level.n - 1 }); }, // the level below from the next visit
@@ -182,6 +189,7 @@ addEventListener("keydown", e => {
   game.wake(); const k = K[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (k || /^(s|S|ArrowUp)$/.test(e.key)) follow(false);
   if (k) { e.preventDefault(); if (!e.repeat || k !== "d") keys.add(k); hands(); } // an arrow still held from before the ride counts. Space has to be pressed again
+  else if (/^[eE]$/.test(e.key) && !e.repeat) { e.preventDefault(); game.lookAgain(); }
   else if ((e.key === "s" || e.key === "S" || e.key === "ArrowUp") && !e.repeat) { e.preventDefault(); ride.shout(); }
 });
 addEventListener("keyup", e => { const k = K[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k && keys.delete(k)) hands(); });
@@ -207,6 +215,7 @@ pad.addEventListener("contextmenu", e => e.preventDefault());
 const shout = $("#b-shout"); shout.textContent = UI.shout;
 shout.addEventListener("pointerdown", e => { e.preventDefault(); game.wake(); ride.shout(); });
 shout.addEventListener("click", e => { if (!e.detail) ride.shout(); });
+const see = $("#b-see"); see.addEventListener("pointerdown", e => { e.preventDefault(); game.wake(); game.lookAgain(); }); see.addEventListener("click", e => { if (!e.detail) game.lookAgain(); });
 const pb = $("#b-pause"); pb.setAttribute("aria-label", UI.pause); pb.onclick = () => { letGo(); game.pause(); };
 addEventListener("blur", () => { letGo(); game.pause(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) { letGo(); game.pause(); } });

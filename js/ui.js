@@ -28,7 +28,7 @@ export function edges(w, h) {
 export const canFill = iphone && !navigator.standalone && !matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
 // what the right thumb does at this moment, and which control the lesson is about
 export function thumb(label = "", teach = "") { const b = $("#b-hold"); if (b.textContent !== label) b.textContent = label; document.body.classList.toggle("still", !label); if (document.body.dataset.teach !== teach) document.body.dataset.teach = teach; }
-const BUZZ = { hooked: 35, leap: 35, cable: 60, crash: 140, graze: 50, struck: 140, lost: 90, reached: 90, thump: 10 }; // phones that can shake
+const BUZZ = { hooked: 35, surge: 45, leap: 35, cable: 60, crash: 140, graze: 50, struck: 140, lost: 90, reached: 90, thump: 10 }; // phones that can shake
 export const buzz = name => { if (BUZZ[name] && touch() && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(BUZZ[name]); } catch {} };
 export const button = (textContent, onclick, cls = "") => el("button", { type: "button", textContent, onclick, className: "btn " + cls });
 const link = (href, t) => el("a", { href, target: "_blank", rel: "noopener", textContent: t });
@@ -75,7 +75,7 @@ export function hud(o) {
   const h = $("#hud"), key = o ? JSON.stringify(o) : ""; if (key === shown) return; const was = shown ? JSON.parse(shown) : null; shown = key;
   h.classList.toggle("on", !!o); if (!o) return;
   const mates = $("#mates"); if (JSON.stringify(was?.crew) !== JSON.stringify(o.crew)) { mates.replaceChildren(...o.crew.map(a => svg("0 0 20 22", MATE, a ? "" : "gone"))); mates.setAttribute("aria-label", o.crew.filter(Boolean).length + " of your 3 people still aboard"); }
-  $("#goal").textContent = o.goal || "";
+  $("#goal").textContent = o.goal || ""; const cl = $("#clock"); if (cl.textContent !== (o.clock || "")) { cl.textContent = o.clock || ""; }
   const r = $("#ropes"); if (JSON.stringify(was?.ropes) !== JSON.stringify(o.ropes)) { r.hidden = !o.ropes; if (o.ropes) { r.replaceChildren(...o.ropes.map(c => svg("0 0 8 20", c ? CUT : ROPE, c ? "gone" : ""))); r.setAttribute("aria-label", o.ropes.filter(c => !c).length + " cables left"); } }
   $("#thread i").style.width = o.along * 100 + "%";
   if (JSON.stringify(was?.knots) !== JSON.stringify(o.knots)) { for (const k of h.querySelectorAll("#thread b")) k.remove(); $("#thread").append(...o.knots.map(k => { const b = el("b"); b.style.left = k * 100 + "%"; return b; })); }

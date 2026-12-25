@@ -17,6 +17,9 @@ const STORM_HAZE = new THREE.Color("#c39a6e"), STORM_FOG = 0.027;
 export function buildSky({ scene, sun, hemi, sky, moons, dust, SUN, WIND, streaks: N }) {
   const cur = make(MOODS.morning), from = make(MOODS.morning), to = make(MOODS.morning);
   let k = 1, dur = 0, dirty = true, shown = -1;
+  // the title has its own low sun, so the light can run along the worm's back. Let go, it eases back to the hour of the day
+  const low = new THREE.Vector3(), LOW = new THREE.Color("#ffb468"), GLOW = new THREE.Color("#ffc47c"); let lean = 0, held = false;
+  const lowSun = d => { held = !!d; if (d) { low.copy(d).normalize(); lean = 1; } dirty = true; };
   const copy = (a, b) => { a.sun.copy(b.sun); for (const n of NUM) a[n] = b[n]; for (const n of COL) a[n].copy(b[n]); };
 
   function mood(name, seconds = 0) {
@@ -77,6 +80,7 @@ export function buildSky({ scene, sun, hemi, sky, moons, dust, SUN, WIND, streak
       for (const n of COL) cur[n].lerpColors(from[n], to[n], e);
       dirty = true;
     }
+    if (!held && lean > 0) { lean = Math.max(0, lean - dt / 2.4); dirty = true; }
     streaks.visible = s > 0.01;
     if (streaks.visible) {
       su.uS.value = Math.min(1, s * 1.15); su.uT.value = (su.uT.value + dt) % 1000;
@@ -84,18 +88,19 @@ export function buildSky({ scene, sun, hemi, sky, moons, dust, SUN, WIND, streak
     }
     if (!dirty && s === shown) return;
     dirty = false; shown = s;
-    SUN.copy(cur.sun);
-    sun.color.copy(cur.light); sun.intensity = cur.power * (1 - 0.68 * s);
-    hemi.color.copy(cur.hemiSky); hemi.groundColor.copy(cur.hemiGround); hemi.intensity = cur.fill * (1 - 0.1 * s);
+    const w = lean * lean * (3 - 2 * lean);
+    SUN.copy(cur.sun).lerp(low, w).normalize();
+    sun.color.copy(cur.light).lerp(LOW, w); sun.intensity = (cur.power + (5.4 - cur.power) * w) * (1 - 0.68 * s);
+    hemi.color.copy(cur.hemiSky); hemi.groundColor.copy(cur.hemiGround); hemi.intensity = cur.fill * (1 - 0.1 * s) * (1 + 0.15 * w);
     const haze = scene.fog.color.copy(cur.haze).lerp(STORM_HAZE, s * 0.85);
-    scene.fog.density = cur.fog * Math.pow(STORM_FOG / cur.fog, s);
+    scene.fog.density = cur.fog * Math.pow(STORM_FOG / cur.fog, s) * (1 - 0.4 * w);
     const u = sky.material.uniforms;
-    u.haze.value.copy(haze); u.top.value.copy(cur.top).lerp(haze, Math.min(1, s * 1.3)); u.glow.value.copy(cur.glow).lerp(haze, s); u.disc.value = cur.disc * Math.max(0, 1 - s * 3); u.murk.value = Math.min(1, s * 1.4);
+    u.haze.value.copy(haze); u.top.value.copy(cur.top).lerp(haze, Math.min(1, s * 1.3)); u.glow.value.copy(cur.glow).lerp(GLOW, w).lerp(haze, s); u.near.value = w; u.disc.value = (cur.disc + (1 - cur.disc) * w) * Math.max(0, 1 - s * 3); u.murk.value = Math.min(1, s * 1.4);
     for (const m of moons.children) m.material.opacity = cur.moon * Math.max(0, 1 - s * 4);
     const du = dust.uniforms;
     du.c.value.copy(cur.dust).lerp(haze, s * 0.5); du.dark.value.copy(cur.dustDark).lerp(haze, s * 0.5); du.haze.value.copy(haze); du.fogD.value = scene.fog.density;
     su.uC.value.copy(haze).multiplyScalar(1.12);
   }
 
-  return { mood, update, thin(k) { g.instanceCount = Math.round(N * k); } };
+  return { mood, lowSun, update, thin(k) { g.instanceCount = Math.round(N * k); } };
 }

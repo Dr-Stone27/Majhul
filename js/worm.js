@@ -81,7 +81,7 @@ void bend(out vec3 pos, out vec3 nor, out vec2 hide, out float gap){
 }`;
 
 const FRAG = `
-uniform sampler2D uHideN, uHideD; uniform float uBury, uRk;
+uniform sampler2D uHideN, uHideD; uniform float uBury, uRk; uniform vec2 uStill;
 uniform vec3 cA, cB, cLee, cHide, cTop, cCrack;
 varying vec3 vWP; varying vec2 vHide; varying vec4 vData; varying float vGap;
 float sandW, fleshW; vec3 wnOut; float glowW;
@@ -111,8 +111,10 @@ const COLOR = `
   col*=.78+.5*tone;
   col=mix(cCrack,col,smoothstep(.12,.8,ao));
   float up=clamp(hideN.y,0.,1.), upG=clamp(Ng.y,0.,1.);
-  float p1=vn(wp/3.1), p2=vn(wp/.85+17.), p3=vn(wp/.27);
-  vec3 dustCol=mix(cA,cB,vn(wp/47.)*.7+vn(wp/9.)*.3);
+  // on the move the sand streams over the hide. Seen close (uStill.x) it lies on the hide and only creeps back, or the folds would flicker between sand and flesh
+  vec2 hp=mix(wp,vHide*${TILE.toFixed(4)}-vec2(0.,uStill.y),uStill.x);
+  float p1=vn(hp/3.1), p2=vn(hp/.85+17.), p3=vn(hp/.27);
+  vec3 dustCol=mix(cA,cB,vn(hp/47.)*.7+vn(hp/9.)*.3);
   // a film of dust on whatever faces the sky
   col=mix(col,dustCol*.82,(1.-.45*farK)*smoothstep(.35,1.,up)*clamp(.05+.55*p1+.25*p3-.15*face,0.,.6));
   // sand lying in the hollows and in tongues behind each lip
@@ -120,7 +122,7 @@ const COLOR = `
   lie*=smoothstep(.45,.75,upG)*LIECUT;
   // and where the hide comes down to the ground it becomes the ground
   float h0=H(wp); vec4 sw=swellAt(wp); float sw0=swellH(wp,sw,0.); float above=vWP.y-h0-sw0-uBury;
-  float edge=above+(p1-.5)*1.0+(p2-.5)*.55+(p3-.5)*.18+(hd.r-.45)*.55+(1.-upG)*-.1;
+  float edge=above+uStill.x*.8+(p1-.5)*1.0+(p2-.5)*.55+(p3-.5)*.18+(hd.r-.45)*.55+(1.-upG)*-.1;
   float bury=1.-smoothstep(.25,1.05,edge);
   float veil=(1.-smoothstep(.5,2.1,edge))*smoothstep(.3,.9,upG);
   col=mix(col,dustCol*.9,veil*.55);
@@ -130,12 +132,12 @@ const COLOR = `
   float lee=smoothstep(.02,.28,dot(sandN.xz,W1));
   float near=1.-smoothstep(18.,120.,dist);
   float churn=min(1.,sw.g)*bury; float rip=mix(.35,1.,bury)*(1.-smoothstep(.08,.6,churn));
-  float ph=dot(wp,W1)*5.4+vn(wp/2.7)*4.+vn(wp/11.)*10.;
+  vec2 rp=mix(hp,wp,step(.5,bury)); float ph=dot(rp,W1)*5.4+vn(rp/2.7)*4.+vn(rp/11.)*10.;
   vec3 sc=mix(dustCol,cLee,lee*.55);
   sc=mix(sc,cB*.97,churn*.3); sc*=1.+cos(ph)*.07*near*(1.-lee)*rip;
-  sc*=.965+.07*fract(sin(dot(floor(wp*38.),vec2(12.9898,78.233)))*43758.5453)*near;
+  sc*=.965+.07*fract(sin(dot(floor(rp*38.),vec2(12.9898,78.233)))*43758.5453)*near;
   sandN.xz+=W1*sin(ph)*.13*near*(1.-lee)*rip;
-  float fine=1.-smoothstep(6.,60.,dist); float pf=dot(wp,W1)*19.+vn(wp/1.3)*5.+vn(wp/5.)*13.; float cf=sin(pf);
+  float fine=1.-smoothstep(6.,60.,dist); float pf=dot(rp,W1)*19.+vn(rp/1.3)*5.+vn(rp/5.)*13.; float cf=sin(pf);
   sandN.xz+=W1*(cf*.46+sin(pf*2.+.8)*.14)*fine*(1.-lee)*rip; sc*=1.+cf*.045*fine*(1.-lee)*rip;
   sandN.xz+=W1*cos(dot(wp,W1)*.85+vn(wp/21.)*7.)*.06*(1.-smoothstep(120.,520.,dist));
   if(churn>.01){ // the same clods and grit as the torn sand beside it
@@ -184,7 +186,7 @@ void ground(vec3 p){vec2 q=p.xz;float h=H(q);vec4 s=swellAt(q),sx=swellAt(q+vec2
  vDn=vec2(h-H(q+vec2(.6,0.)),h-H(q+vec2(0.,.6)))/.6-g/(1.+.6*length(g));vUp=vec4(p.y-h-s.r+s.b-uBury,vn(q/47.)*.7+vn(q/9.)*.3,vn(q/11.)*10.,vn(q/5.)*13.);}
 `;
 const LIGHT_FRAG = `
-uniform sampler2D uHideN, uHideD; uniform vec3 cA, cB, cLee, cHide, cTop, cCrack;
+uniform sampler2D uHideN, uHideD; uniform vec2 uStill; uniform vec3 cA, cB, cLee, cHide, cTop, cCrack;
 varying vec3 vWP; varying vec2 vHide; varying vec4 vData; varying float vGap; varying vec3 vNw,vTw; varying vec2 vDn; varying vec4 vUp;
 float sandW, fleshW, glowW; vec3 wnOut;
 `;
@@ -196,14 +198,14 @@ const LIGHT_COLOR = head => `
   float tone=clamp(((hd.b-.5)*1.5+(big.b-.5)*1.1*(1.-.7*farK)+(vData.w-.5)*.25*(1.-farK))+.5-.1*farK,0.,1.), face=smoothstep(.25,.75,hd.r);
   vec3 col=mix(cHide,cTop,clamp(face*.55+(tone-.5)*1.3,0.,1.))*(.78+.5*tone); col=mix(cCrack,col,smoothstep(.12,.8,ao));
   float up=clamp(hideN.y,0.,1.), upG=clamp(Ng.y,0.,1.);
-  vec4 na=vn4(wp/3.1), nb=vn4(wp/.62+17.); float p1=na.r, p2=nb.r, p3=nb.g; vec3 dustCol=mix(cA,cB,vUp.y);
+  vec2 hp=mix(wp,vHide*${TILE.toFixed(4)}-vec2(0.,uStill.y),uStill.x); vec4 na=vn4(hp/3.1), nb=vn4(hp/.62+17.); float p1=na.r, p2=nb.r, p3=nb.g; vec3 dustCol=mix(cA,cB,mix(vUp.y,.5,uStill.x));
   col=mix(col,dustCol*.82,(1.-.45*farK)*smoothstep(.35,1.,up)*clamp(.05+.55*p1+.25*p3-.15*face,0.,.6));
   float lie=smoothstep(.78,1.04, vData.z*smoothstep(.45,.7,p1)*.45+upG*.62+(1.-hd.r)*.34+(1.-ao)*.12+(p1-.5)*.75+(p2-.5)*.35+(p3-.5)*.14)*smoothstep(.45,.75,upG)${head ? "" : "*(1.-smoothstep(.0,.25,vData.x))"};
-  float edge=vUp.x+(p1-.5)*1.0+(p2-.5)*.55+(p3-.5)*.18+(hd.r-.45)*.55-(1.-upG)*.1-step1*.45, bury=1.-smoothstep(.25,1.05,edge);
+  float edge=vUp.x+uStill.x*.8+(p1-.5)*1.0+(p2-.5)*.55+(p3-.5)*.18+(hd.r-.45)*.55-(1.-upG)*.1-step1*.45, bury=1.-smoothstep(.25,1.05,edge);
   col=mix(col,dustCol*.9,(1.-smoothstep(.5,2.1,edge))*smoothstep(.3,.9,upG)*.55);
   sandW=clamp(max(bury,lie),0.,1.);
   vec3 sandN=normalize(mix(Ng,normalize(vec3(vDn.x,1.,vDn.y)),clamp(bury*1.3,0.,1.)));
-  float lee=smoothstep(.02,.28,dot(sandN.xz,W1)), near=1.-smoothstep(10.,45.,dist), fine=(1.-smoothstep(6.,34.,dist))*(1.-lee), ph=dot(wp,W1)*5.4+na.g*4.+vUp.z, cf=sin(dot(wp,W1)*19.+na.b*5.+vUp.w)*fine;
+  float lee=smoothstep(.02,.28,dot(sandN.xz,W1)), near=1.-smoothstep(10.,45.,dist), fine=(1.-smoothstep(6.,34.,dist))*(1.-lee), ph=dot(hp,W1)*5.4+na.g*4.+vUp.z*(1.-uStill.x), cf=sin(dot(hp,W1)*19.+na.b*5.+vUp.w*(1.-uStill.x))*fine;
   vec3 sc=mix(dustCol,cLee,lee*.55)*(1.+(cos(ph)*.07*near*(1.-lee)+cf*.045)*(.5-.42*bury));
   sandN.xz+=W1*(sin(ph)*.13*near*(1.-lee)+cf*.46)*(.4-.34*bury)+(nb.ba-.5)*.3*near*bury; sandN=normalize(sandN);
 ` + (head ? `
@@ -281,11 +283,11 @@ export class Worm {
     const u = this.uniforms = {
       ...this.swell,
       uFrames: { value: this.frames }, uOpen: { value: 0 }, uShift: { value: 0 }, uLen: { value: this.length }, uLenK: { value: this.length / 180 }, uRk: { value: k },
-      uHideN: { value: nmap }, uHideD: { value: dmap }, ...noises(), uBury: { value: 0 },
+      uHideN: { value: nmap }, uHideD: { value: dmap }, ...noises(), uBury: { value: 0 }, uStill: { value: new THREE.Vector2() },
       cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#55432f"), cTop: C("#8e7052"), cCrack: C("#30241a")
     };
     // raise burial.value (metres) if the land heaps sand up round the worm
-    this.burial = u.uBury;
+    this.burial = u.uBury; this.still = u.uStill.value; // still.x 1: the sand lies on the hide, still.y: how far it has crept back
     const skin = this.skin = material(u, false), depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
     depth.onBeforeCompile = s => { Object.assign(s.uniforms, u); s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + BEND).replace("#include <begin_vertex>", "vec3 transformed,bN;vec2 hd;float gp;bend(transformed,bN,hd,gp);"); };
     depth.customProgramCacheKey = () => "worm-depth";

@@ -25,7 +25,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webki
 /* what is written over the desert */
 #panel{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;gap:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--line) transparent;
   --foot:max(56px,6.57vw);padding:calc(20px + var(--st)) calc(5vw + var(--sr)) calc(var(--foot) + 40px + var(--sb)) calc(5vw + var(--sl))}
-#panel.title{background:linear-gradient(90deg,#20150ed9,#20150e99 28%,#20150e00 54%),linear-gradient(#20150e00 72%,#20150e8c)}
+#panel.title{background:linear-gradient(90deg,#20150ec7,#20150eb3 12%,#20150e8f 24%,#20150e5e 36%,#20150e30 48%,#20150e12 59%,#20150e05 67%,#20150e00 74%),linear-gradient(#20150e00 74%,#20150e59)}
 #panel.verse{background:linear-gradient(90deg,#20150ee0,#20150ea6 34%,#20150e00 68%),linear-gradient(#20150e00 70%,#20150e99)}
 #panel.ask{background:linear-gradient(#20150e00 25%,#20150ea6 62%,#20150eed 90%)}
 #panel>*{flex:none;position:relative}
@@ -159,6 +159,7 @@ body.upright :is(#panel,#hud,#line,#song,#mark,#far,#knob,#b-hold,#b-shout,#b-pa
 @media (max-height:480px){
   #panel{--foot:6.57vw;padding-top:calc(12px + var(--st));padding-bottom:calc(var(--foot) + 14px + var(--sb))}
   h1{font-size:54px;margin-bottom:2px}h2{font-size:28px;margin-bottom:6px}#panel.pause h2{font-size:24px}
+  #panel.title{background:radial-gradient(ellipse 76% 58% at 16% 96%,#20150ecc,#20150eb8 45%,#20150e85 70%,#20150e40 85%,#20150e14 94%,#20150e00),linear-gradient(90deg,#20150ec7,#20150eab 14%,#20150e7a 28%,#20150e47 40%,#20150e1c 51%,#20150e08 58%,#20150e00 64%)}#panel.title .row .btn:not(.main){text-shadow:0 1px 5px #20150ecc}#panel.title .row .btn:not(.main){padding-inline:12px} /* five buttons in a row: dark behind them, and the sun left alone on the worm */
   #panel.title p{font-size:16px;margin-bottom:14px}#panel.title .under{font-size:18px;margin-bottom:4px}
   .song{font-size:19px;line-height:1.3;margin-bottom:12px}.song p{animation-duration:.6s}
   p{margin-bottom:8px}.stack{margin-top:10px;gap:6px}.btn{padding:8px 14px}#panel.pause{padding:14px 20px}
@@ -170,3 +171,26 @@ body.upright :is(#panel,#hud,#line,#song,#mark,#far,#knob,#b-hold,#b-shout,#b-pa
 }
 @media (max-height:480px) and (max-width:700px){#aim{max-width:152px}#line{max-width:calc(100% - 356px - var(--sl) - var(--sr));font-size:16px}}
 @media (prefers-reduced-motion:reduce){.song p,#song h2.new{animation:none}#fade,#fade.on,#hud,#hud>*,#song,#song .cloth,#thread i,#line,#mark,#far{transition:none}.drum.beat{animation:beat .5s steps(2,end)}#turn svg{animation:none;transform:rotate(-90deg)}body[data-teach] :is(#knob i,#b-hold,#b-shout){animation:none!important}}
+
+/* the sight: the colour drains while he sees. A weak chip gets a pale veil instead, which costs it next to nothing */
+#c{transition:filter .35s}body:not(.plain):is([data-sight=hand],[data-sight=run]) #c{filter:grayscale(.5) sepia(.42) brightness(1.08) contrast(1.08)}
+#white{position:fixed;inset:0;background:#efe4cf;opacity:0;pointer-events:none}#white.go{animation:white .75s ease-out}body.plain:is([data-sight=hand],[data-sight=run])::after{content:"";position:fixed;inset:0;background:#d9c9a83d;pointer-events:none}
+@keyframes white{0%{opacity:0}30%{opacity:1}100%{opacity:0}}
+body:is([data-sight=hand],[data-sight=run]) :is(#hud,#knob,#b-shout){opacity:0!important}
+@media (prefers-reduced-motion:reduce){#white.go{animation:none}#c{transition:none}}
+/* the clock, another look, and the day's best times */
+#clock{margin:0 0 5px;font:700 25px/1 "Alegreya Sans",sans-serif;font-variant-numeric:tabular-nums}#clock:empty{display:none}
+#b-see{position:fixed;left:calc(18px + var(--sl));top:calc(128px + var(--st));min-height:44px;padding:8px 14px;font-size:16px;background:#20150eb8;border-color:transparent;touch-action:none;display:none}
+#b-see:hover{border-color:var(--pick)}#b-see small{color:var(--quiet);font-size:15px;margin-left:8px}#b-see kbd{margin-left:8px;font-size:13px;padding:4px 7px}
+body[data-state=ride][data-look] #b-see{display:block}body.upright #b-see{visibility:hidden}
+.times{border-collapse:collapse;margin-top:18px;font-variant-numeric:tabular-nums;color:var(--quiet);font-size:17px}.times caption{text-align:left;color:var(--quiet);font-size:15px;padding-bottom:4px}
+.times td{padding:6px 18px 6px 0;border-top:1px solid var(--line);white-space:nowrap}.times td:nth-child(2){color:var(--text);max-width:220px;overflow:hidden;text-overflow:ellipsis}.times td:nth-child(3){color:var(--text);font-weight:700}.times .you td{color:var(--pick)}
+#panel.result{width:calc(440px + var(--sl));overflow-y:auto;padding-top:calc(34px + var(--st))}#panel.result h2{font-size:58px;line-height:1;margin:0 0 12px;font-variant-numeric:tabular-nums}#panel.result p{margin:0 0 6px}#panel.result .row{margin-top:18px}#panel.result .row .btn.main{margin-right:4px}#panel.result .row .btn:not(.main){padding-inline:10px}
+#panel.result form{margin-top:16px}#panel.result input[type=text]{font-size:24px;flex-basis:160px}#panel.result .times{width:100%;margin-top:18px}#panel.result .times td:last-child{padding-right:0;text-align:right}
+@media (max-height:480px){#clock{font-size:21px}#b-see{top:calc(106px + var(--st));padding:6px 12px;font-size:15px}.times td{padding-block:3px}.times{margin-top:10px;font-size:15px}#panel.result{width:calc(400px + var(--sl));padding-top:calc(16px + var(--st))}#panel.result h2{font-size:40px;margin-bottom:6px}#panel.result p{margin-bottom:2px}#panel.result .row{margin-top:10px}}
+/* a timed ride: how ready the worm is to run. Under the clock for everybody, and round the shout button on a phone */
+#clock::after{content:"";display:none;height:4px;margin-top:6px;border-radius:2px;background:linear-gradient(90deg,#c98a4c calc(var(--wind,0)*100%),#f0e4d02e 0)}body[data-wind]:not([data-wind=""]) #clock::after{display:block}
+body[data-wind=ready] #clock::after,body[data-wind=running] #clock::after{background:linear-gradient(90deg,var(--pick) calc(var(--wind,1)*100%),#f0e4d02e 0)}
+body[data-wind]:not([data-wind=""]) #b-shout{border-color:transparent;background:radial-gradient(closest-side,#20150ee6 calc(100% - 5px),#0000 calc(100% - 4px)),conic-gradient(#c98a4c calc(var(--wind,0)*360deg),#f0e4d033 0)}
+body[data-wind=ready] #b-shout,body[data-wind=running] #b-shout{background:radial-gradient(closest-side,#20150ee6 calc(100% - 5px),#0000 calc(100% - 4px)),conic-gradient(var(--pick) calc(var(--wind,1)*360deg),#f0e4d033 0);color:var(--pick)}
+#panel.result h2.small{font-size:36px}#panel.title .row+.goal{margin:14px 0 0}

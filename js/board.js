@@ -1,0 +1,6 @@
+// The day's board: everybody's best time on today's ride. The server is api/board.js. Where there isn't one, all of this quietly says null.
+const at = new URL("../api/board", import.meta.url).href;
+const me = () => { try { let id = localStorage.getItem("nameless-driver-me"); if (!/^[0-9a-f]{32}$/.test(id || "")) { id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join(""); localStorage.setItem("nameless-driver-me", id); } return id; } catch { return ""; } }; // a number made up on this device, so a better time replaces the old one. It says nothing about who you are
+async function call(url, o = {}) { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 6000); try { const r = await fetch(url, { ...o, signal: stop.signal, headers: { "x-rider": me(), ...(o.body ? { "content-type": "application/json" } : {}) } }); if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return null; const b = await r.json(); return Array.isArray(b?.top) ? b : null; } catch { return null; } finally { clearTimeout(t); } }
+export const readBoard = ride => call(at + "?ride=" + encodeURIComponent(ride));
+export const sendTime = o => call(at, { method: "POST", body: JSON.stringify(o) });

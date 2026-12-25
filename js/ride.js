@@ -16,7 +16,8 @@ export const TUNE = {
   into: 1.25, against: 0.7,       // steering into a drift deepens it faster, against it slower
   sweet: 0.68, flat: 0.04, fall: 0.27, // best release depth, how wide the best is, how fast it dies either side
   hold: 2.1,                      // how much longer the prophet and the child hang on than a raider does
-  boost: 0.6                      // the best release adds this much of the cruising speed
+  boost: 0.6,                     // the best release adds this much of the cruising speed
+  surge: 0.8, surgeT: 2.4, breath: 13 // a surge is this good a release, lasts this long, and the worm needs this many seconds to be ready again
 };
 const v3 = () => new THREE.Vector3(), clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ease = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
@@ -25,7 +26,7 @@ const toward = (x, to, rate, dt) => x + (to - x) * Math.min(1, dt * rate);
 const frameOf = () => ({ p: v3(), t: v3(), u: v3(), b: v3() });
 
 // One worm body: where each 5 m slice lies, and the frame function anything can stand on.
-class Chain {
+export class Chain {
   constructor(length) {
     this.length = length;
     for (const k of ["X", "Z", "A", "pA", "VX", "VZ", "roll", "slip", "acc"]) this[k] = new Float64Array(M);
@@ -85,7 +86,7 @@ export class Ride {
   on(name, fn) { (this.handlers[name] ||= []).push(fn); return this; }
   emit(name, data = {}) { for (const f of this.handlers[name] || []) f(data); this.onsound?.(name, data); }
   reset({ x = 0, z = 0, head = Math.atan2(WIND.x, WIND.y) + 1.15, crew = [true, true, true], raiders = 4, glance = true, keepDust = false } = {}) {
-    this.glances = glance;
+    this.glances = glance; this.breath = 1; this.surging = 0;
     this.head = this.course = head; this.chain.place(x, z, head, V);
     this.alive = [0, 1, 2].map(i => crew[i] !== false);
     Object.assign(this, { t: 0, dist: 0, speed: V, open: 0.4, held: 0, depth: 0, danger: 0, quality: 0, dir: 1, yaw: 0, hook: 0, hookIn: 0, over: 0, thrown: 0, asked: 0, askedT: 9, flip: 0, turnT: 0, msg: "straight", msgT: 0, lost: null, wasDrift: false, needUp: false, lineOver: false, inSweet: false,
@@ -97,7 +98,8 @@ export class Ride {
   }
   stop() { this.body.on = false; this.stopRival(); }
   shout() { if (this.over > 0) return; if (this.glances && !this.rival && !(this.hookIn > 0) && this.hook < 3) this.glanceT = 1.05; if (!(this.hookIn > 0)) this.hookIn = 0.55; // shouting again doesn't start them over
-    this.say("shout", 0.6); this.emit("shout"); }
+    this.say("shout", 0.6); this.emit("shout");
+    if (this.surges && this.breath >= 1 && !this.wasDrift && !this.flip && !this.bracing) { this.breath = 0; this.surging = TUNE.surgeT; this.boost = Math.max(this.boost, TUNE.surge); this.boostT = Math.max(this.boostT, TUNE.surgeT); this.wallow = 0; this.emit("surge"); } } // in a timed ride a shout on the straight makes the worm run. Before a bend (bracing) it only tells your people to hold on
   say(m, t = 2.4) { this.msg = m; this.msgT = t; }
 
   // raiders haul themselves up off the tail
@@ -128,12 +130,12 @@ export class Ride {
     const d = this.depth;
     // the turn: tighter the lower he goes
     // steering at something close by (a cable): plain steering turns so wide that you would circle it for ever, so it turns as tightly as it takes to get there
-    let keen = 0.24, round = -2; if (this.seek && ask) {
+    let keen = this.nimble || 0.24, round = -2; if (this.seek && ask) {
       const sx = this.seek.x - this.X[0], sz = this.seek.z - this.Z[0], far = Math.hypot(sx, sz), e = turn(Math.atan2(sx, sz) - this.head);
       if (-Math.sign(e) === ask) { if (Math.abs(e) > 0.9 && far < 70) round = 1; keen = clamp(2.5 * this.speed * Math.sin(Math.min(Math.abs(e), 1.571)) / Math.max(20, far), 0.24, TUNE.keen + 0.45 * clamp((this.round - 1.2) / 2.5, 0, 1)); }
     }
     this.round = clamp((this.round || 0) + round * dt, 0, 5); // seconds spent going round it: the turn goes on tightening, so nobody is left circling
-    const drive = I.steer * keen + (this.auto && !I.steer ? Math.sin(this.t * 0.45) * 0.1 : 0), k = this.dir * Math.max(0.3 + 0.48 * d + (into > 0 ? 0.08 : into < 0 ? -0.12 : 0), into > 0 && keen > 0.24 ? keen + 0.1 : 0);
+    const drive = I.steer * keen + (this.auto && !I.steer ? Math.sin(this.t * 0.45) * (this.shut ? 0.03 : 0.1) : 0), k = this.dir * Math.max(0.3 + 0.48 * d + (into > 0 ? 0.08 : into < 0 ? -0.12 : 0), into > 0 && keen > 0.24 ? keen + 0.1 : 0);
     let bent = k; if (drift && this.lane && this.dir === this.lane.side) { // between rocks a drift lies along the way: left to itself it turns twice as tightly as the bend and meets the inner wall
       const lx = this.lane.x - this.X[0], lz = this.lane.z - this.Z[0], need = -2 * this.speed * Math.sin(clamp(turn(Math.atan2(lx, lz) - this.head), -1.2, 1.2)) / Math.max(20, Math.hypot(lx, lz)) * this.dir;
       bent = this.dir * (Math.abs(k) + (clamp(need, 0.06, 0.95) - Math.abs(k)) * 0.8);
@@ -142,7 +144,7 @@ export class Ride {
     let sd = 38, ax = 0, az = 0; for (const o of this.avoid) { const ex = this.X[0] - o.x, ez = this.Z[0] - o.z, e = Math.max(4, Math.hypot(ex, ez)); if (e < 50) { ax += ex / e ** 4; az += ez / e ** 4; } sd = Math.min(sd, e); }
     if (sd < 38) { const a = turn(Math.atan2(ax, az) - this.head); if (Math.abs(a) < 2.4 || !this.shy) this.shy = Math.sign(a) || 1; this.head += Math.min(1, Math.abs(a)) * this.shy * (1 - sd / 38) * 3.6 * dt; } else this.shy = 0; // his worm will not cross the captured one
     // speed: a drift scrubs a little, a good release pays it back with interest
-    this.over = Math.max(0, this.over - dt); this.shake = Math.max(0, this.shake - dt * 1.4); this.boostT = Math.max(0, this.boostT - dt); this.wallow = Math.max(0, this.wallow - dt);
+    this.over = Math.max(0, this.over - dt); this.shake = Math.max(0, this.shake - dt * 1.4); this.boostT = Math.max(0, this.boostT - dt); this.wallow = Math.max(0, this.wallow - dt); this.surging = this.boost > 0 ? Math.max(0, this.surging - dt) : 0; if (!this.surging) this.breath = Math.min(1, this.breath + dt / T.breath);
     if (!this.boostT) this.boost = Math.max(0, this.boost - dt * 0.55);
     const want = this.over ? V * 0.45 : drift ? V * (0.96 - 0.12 * d) : this.wallow ? V * 0.74 : V * (1 + T.boost * this.boost);
     this.speed = toward(this.speed, want, this.boost > 0 && !drift ? 7 : this.over ? 3 : 0.9, dt); this.dist += this.speed * dt;
@@ -167,7 +169,7 @@ export class Ride {
     const T = TUNE, off = Math.max(0, Math.abs(this.depth - T.sweet) - T.flat), q = this.held < 0.3 ? 0 : clamp(1 - off / T.fall, 0, 1) * (0.35 + 0.65 * ease(this.swing));
     this.quality = q; const held = this.held;
     if (held > 0.9) this.flare = 0.35 + 0.75 * q; // time enough to see the tail come through
-    if (q >= 0.25) { this.boost = q; this.boostT = 0.6 + 0.8 * q; if (q > 0.6) { this.#crack(q); this.#jolt(q * 0.3); } }
+    if (q >= 0.25) { this.boost = q; this.boostT = 0.6 + 0.8 * q; if (q > 0.6) { this.#crack(q); this.#jolt(q * 0.3); if (this.surges && this.breath < 1) { this.breath = 1; this.emit("ready"); } } }
     else if (held > 0.6) this.wallow = 1.5;
     this.say("straight", 0.1); this.emit("release", { held, quality: q, thrown: this.thrown });
   }
@@ -209,11 +211,12 @@ export class Ride {
       p.a = toward(p.a, p.a0 * (p.kind === "raider" ? clamp(1 - (90 - p.s) / 60, 0.5, 1) : 1) + way * (1 - Math.max(0, p.grip)) * 0.34, 6, dt);
       if (p.grip <= 0) { this.#throw(p); continue; }
       if (p.kind === "raider") {
-        if (p.grip > 0.6 && over <= 0 && !this.over) p.s = Math.max(43.5 + (p.i % 3) * 1.6, p.s - dt * 1.7);
-        if (!p.told && p.s <= 45 + (p.i % 3) * 1.6) { p.told = true; this.say("reached"); this.emit("reached"); }
+        if (p.grip > 0.6 && over <= 0 && !this.over) p.s = Math.max(43.5 + (p.i % 3) * 1.6, p.s - dt * (this.steals ? 2.6 : 1.7));
+        if (!p.told && p.s <= 45 + (p.i % 3) * 1.6) { p.told = true; if (this.steals && this.knock("taken")) this.#throw(p); else { this.say("reached"); this.emit("reached"); } }
       }
     }
   }
+  knock(by = "stones") { this.by = by; const p = this.people.find(p => p.kind === "crew" && p.state === "on"); if (p) this.#throw(p); return !!p; } // one of the three goes over the side
   #throw(p) {
     const F = frameOf(), c = this.chain; this.frame(p.s, F); const i = clamp(Math.round(p.s / D), 0, M - 1), out = Math.sign(p.a - c.roll[i]) || Math.sign(c.slip[i]) || 1;
     p.state = "air"; p.t = 0; p.grip = 0; p.ax = new THREE.Vector3(Math.random() - 0.5, 0.3, 1).normalize();

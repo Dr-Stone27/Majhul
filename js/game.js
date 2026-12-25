@@ -7,6 +7,9 @@ import { driver, prophet, raider, child, crew } from "./people.js";
 import * as Props from "./props.js";
 import { Sound } from "./sound.js";
 import { level } from "./level.js";
+import { createSight } from "./vision.js";
+import { plan, story, far, LOOKS } from "./course.js";
+import { readBoard, sendTime } from "./board.js";
 import { RIDES } from "./rides.js";
 import { UI, RIDE_NAMES, GOALS, BEFORE, AFTER, LAST, CREW_END, LINES, LOSS, GONE, SLIPPING } from "./words.js";
 import { $, el, button, panel, line, verse, fade, drum, extras, hush, touch, song, hud, cloth, pointer, thumb, buzz, canFill } from "./ui.js";
@@ -15,7 +18,7 @@ const v = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), clamp = (x, a, b)
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ease = k => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
 const say = (key, side) => { let s = LINES[key]; if (Array.isArray(s)) s = s[touch() ? 1 : 0]; return s.replaceAll("{side}", side || "").replaceAll("{away}", side === "left" ? "right" : "left"); };
 const sideName = s => s > 0 ? "right" : "left";
-const KEY = "nameless-driver";
+const KEY = "nameless-driver", SEEN = 2, DAY = 6; // the ride he first sees in; the place in RIDES that holds today's ride
 const RISE = 2.6, R = 7;
 
 // a worm lying along a heading, for the parts of the story the Ride doesn't drive
@@ -56,12 +59,13 @@ function hang(at, head) {
 export function createGame({ scene, world, worm, ride, cam, stage, calm, params }) {
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
   const save = { ride: 0, cp: 0, alive: [true, true, true], walked: false, sound: true, cuts: [], ...load() };
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
+  let aside = null; // the story's place, while today's ride is being ridden
+  const keep = () => { if (aside) return; try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
 
   const sound = new Sound({ weak: level.n < 3 }); let started = false;
   const wake = () => { if (save.sound && !started) { started = true; sound.volume = 1; sound.start()?.catch?.(() => { started = false; }); } };
   const hit = (n, d) => { buzz(n); if (save.sound && started) sound.hit?.(n, d); };
-  const setSound = on => { save.sound = on; keep(); if (on) wake(); else if (started) { sound.stop?.(); started = false; } };
+  const setSound = on => { save.sound = on; if (aside) { aside.sound = on; try { localStorage.setItem(KEY, JSON.stringify(aside)); } catch {} } keep(); if (on) wake(); else if (started) { sound.stop?.(); started = false; } };
 
   const G = { state: "boot", T: 0, clock: 0, paused: false, beat: null, i: 0, n: 0, dist: 0 };
   const input = { steer: 0, hold: false, wasHold: false, pressed: false };
@@ -77,33 +81,29 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
 
   // ---------- things a ride puts in the desert ----------
   const things = new THREE.Group(); scene.add(things);
-  let omen = null, ship = null, cables = [], pass = null, storm = 0, stormNow = 0, rivalOn = false;
+  let omen = null, ship = null, cables = [], storm = 0, stormNow = 0, rivalOn = false;
   let behind = []; // what a finished ride leaves standing, until it is out of sight behind you
-  function leaveBehind() { for (const o of things.children) if (o !== omen && !behind.includes(o)) behind.push(o); pass = null; if (omen) omen.userData.going = true; }
+  function leaveBehind() { for (const o of things.children) if (o !== omen && !behind.includes(o)) behind.push(o); if (G.n === SEEN) sight.leave(); if (omen) omen.userData.going = true; }
   function tidy(dt) {
     const fx = Math.sin(ride.head), fz = Math.cos(ride.head);
-    for (const o of behind) { const dx = o.position.x - ride.X[0], dz = o.position.z - ride.Z[0]; if (dx * fx + dz * fz > -60 || Math.hypot(dx, dz) < 450) continue; o.traverse(q => q.geometry?.dispose()); things.remove(o); const k = ride.obstacles.indexOf(o.userData.block); if (k >= 0) ride.obstacles.splice(k, 1); }
+    for (const o of behind) { const at = o.userData.at || o.position, dx = at.x - ride.X[0], dz = at.z - ride.Z[0]; if (dx * fx + dz * fz > -60 || Math.hypot(dx, dz) < 450) continue; o.traverse(q => q.geometry?.dispose()); things.remove(o); for (const b of o.userData.blocks || [o.userData.block]) { const k = ride.obstacles.indexOf(b); if (k >= 0) ride.obstacles.splice(k, 1); } }
     behind = behind.filter(o => o.parent);
     if (omen) { const u = omen.userData; u.far += ((u.going ? 2600 : 560) - u.far) * Math.min(1, dt * (u.going ? 0.12 : 0.6)); if (u.going && u.far > 2100) { things.remove(omen); omen = null; } }
   }
   // the ship, always as far off as the haze will show it
   function seeShip(dir, from = 560) { omen = Props.ship(); omen.rotation.y = dir + Math.PI / 2; Object.assign(omen.userData, { dir, far: from, y: height(ride.X[0], ride.Z[0]) }); things.add(omen); followOmen(0); }
   function clearThings() {
-    things.traverse(o => o.geometry?.dispose()); things.clear(); behind = []; omen = null; ship = null; cables = []; pass = null; if (ride.obstacles) ride.obstacles.length = 0; if (ride.cables) ride.cables.length = 0;
+    things.traverse(o => o.geometry?.dispose()); things.clear(); sight?.clear?.(); behind = []; omen = null; ship = null; cables = []; if (ride.obstacles) ride.obstacles.length = 0; if (ride.cables) ride.cables.length = 0;
     if (rivalOn) { ride.stopRival?.(); rivalOn = false; } hideSecond(); held = null; if (ride.avoid) ride.avoid.length = ride.hung.length = 0;
   }
-  function addRock(x, z, r, h, seed) {
+  const cut0 = new Map(); // tower shapes, made once
+  function addRock(x, z, r, h, seed, tower) {
     const m = Props.rock({ r, h, seed }); let low = height(x, z); for (let a = 0; a < 6.28; a += 0.63) low = Math.min(low, height(x + Math.cos(a) * r, z + Math.sin(a) * r)); // on a slope it stands in the sand, not on it
     m.position.set(x, low - 0.4, z); things.add(m);
-    ride.obstacles?.push(m.userData.block = { x, z, r: (m.radius || r) * 0.86 });
+    if (tower) { m.traverse(q => { if (q.geometry) { const from = q.geometry; if (!(q.geometry = cut0.get(from))) { cut0.set(from, q.geometry = from.clone()); const a = q.geometry.attributes.position.array; for (let i = 1; i < a.length; i += 3) a[i] = Math.max(a[i], 0); } } }); m.children[0].children[1].visible = false; return m; } // one that can come down: without the root that goes deep into the sand
+    ride.obstacles?.push(m.userData.block = { x, z, r: (m.radius || r) * 0.86 }); return m;
   }
-  function buildPass(o) {
-    let x = ride.X[0], z = ride.Z[0], h = ride.head, s = 0; const path = [], arc = o.radius * o.angle, len = o.lead + arc + o.out, step = 6;
-    for (; s <= len; s += step) { path.push({ x, z, h, s }); if (s >= o.lead && s < o.lead + arc) h -= o.dir * step / o.radius; x += Math.sin(h) * step; z += Math.cos(h) * step; }
-    // the outside of a bend stands closed: twice the rocks, broad ones and tall ones by turns, so from afar there is only one way to see
-    path.forEach((p, i) => { if (p.s < o.lead - 20 || i % 2) return; for (const k of [-1, 1]) { const bent = k === -o.dir && p.s >= o.lead - 14 && p.s < o.lead + arc + 14; if (i % 4 && !bent) continue; const n = bent ? i + 2 : i * 2 + k + 2, r = (bent ? 15 : 12) + (n * 7) % 5, off = (o.wall + r) * k; addRock(p.x - Math.cos(p.h) * off, p.z + Math.sin(p.h) * off, r, 38 + (n * 13) % 46, n); } });
-    pass = { path, len, step, entry: path[Math.floor((o.lead - 20) / step)], exit: path.at(-1), inside: false, at: 0, bend: o.lead, end: o.lead + arc, side: o.dir, drifted: 0, start: G.dist };
-  }
+  function stone(r, h, seed) { const m = Props.rock({ r, h, seed }), g = new THREE.Group(); m.traverse(q => { if (q.geometry) q.geometry = cut0.get(q.geometry) || (() => { const from = q.geometry, to = from.clone(), a = to.attributes.position.array; for (let i = 1; i < a.length; i += 3) a[i] = Math.max(a[i], 0); cut0.set(from, to); return to; })(); }); m.children[0].children[1].visible = false; m.position.y = -h / 2; g.add(m); return g; } // turns over about its middle
   function buildShip(far = 380) {
     const h = omen?.userData.dir ?? ride.head, f = v(Math.sin(h), 0, Math.cos(h)), rt = v(-Math.cos(h), 0, Math.sin(h));
     if (omen) { things.remove(omen); omen = null; }
@@ -130,6 +130,73 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     drawSecond(0);
   }
 
+  const sight = createSight({ scene, world, ride, second, bodyOf, rock: addRock, stone, things, hit, raider, crew });
+  // ---------- timed rides: their clock, their marks and their pages ----------
+  // Today's ride is the same for everybody, so times can be set side by side. A new ride is one nobody has had before.
+  const LATE = 5, HARD = 5; // seconds another look or a lost person costs
+  let run = null; // the ride he sees in that is going on now: the one in the story, or a timed one
+  const clock = s => { s = Math.max(0, Math.round(s * 10) / 10); return Math.floor(s / 60) + ":" + (s % 60).toFixed(1).padStart(4, "0"); };
+  const day = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-"); };
+  const dealt = () => Array.from({ length: 5 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(Math.random() * 31)]).join(""); // the words a ride is made from
+  const store = { get: k => { try { return JSON.parse(localStorage.getItem(KEY + k)); } catch { return null; } }, set: (k, x) => { try { localStorage.setItem(KEY + k, JSON.stringify(x)); } catch {} } };
+  const timesOf = words => store.get("-r-" + words) || { tries: 0, best: [] };
+  function putTimes(words, x) { const had = (store.get("-rides") || []).filter(w => w !== words); had.push(words); while (had.length > 12) try { localStorage.removeItem(KEY + "-r-" + had.shift()); } catch { break; } store.set("-rides", had); store.set("-r-" + words, x); }
+  // somebody's link: their ride, and the time to beat
+  const race = (() => { const w = params.get("race") || "", t = +params.get("beat") / 10; return /^(\d{4}-\d\d-\d\d|[a-z0-9]{5})$/.test(w) ? { words: w, secs: t > 30 && t < 1800 ? t : 0, by: (params.get("by") || "").replace(/[^\p{L}\p{M}\p{N} '.\-]/gu, "").trim().slice(0, 16) || "Another rider" } : null; })();
+  // the times to beat, from how far the quickest ways are. At a plain pace, with nothing wasted, it takes `par`; gold needs the worm to run
+  const marks = list => { const par = far(list) / 26; return { gold: Math.round(par * 0.93), silver: Math.round(par * 1.06), bronze: Math.round(par * 1.3) }; };
+  const knows = () => new Set(store.get("-met") || []), meet = what => { const m = knows(); if (what && !m.has(what)) { m.add(what); store.set("-met", [...m]); } }; // what this player has been told about already
+  const fresh = (mode, list, more) => ({ mode, list, t: 0, cost: 0, looks: 1, falls: 0, bent: 0, splits: [], first: !knows().size, over: false, closing: false, seen: false, saw: -1, new: new Set(["open", "clear", "closed", "raiders", "half", "weave", "toll", "roll", "bend", "surge"].filter(k => !knows().has(k))), ...more });
+  const open = () => save.done || save.ride > SEEN || !!store.get("-rides"); // timed rides open once he has seen for you in the story
+  function setOff(words = day()) {
+    const list = plan(words), past = timesOf(words); const saw = run?.words === words ? run.saw : -1; aside ||= structuredClone(save);
+    run = fresh("day", list, { words, past, saw, marks: marks(list) });
+    Object.assign(RIDES[DAY], { mood: list.mood, at: list.at, beats: [...list.looks.map((sight, i) => ({ cp: true, after: i ? 0.4 : 1.6, sight, until: "sight" })), { after: 1.4 }] });
+    wake(); G.n = DAY; save.cp = 0; save.alive = [true, true, true]; cpState = null; G.state = "title"; start(0);
+  }
+  const home = () => { if (aside) { Object.assign(save, aside); aside = null; keep(); } run = null; };
+  function lookAgain() {
+    if (!run || run.over || G.state !== "ride" || G.lost || G.paused || !sight.open()) return; run.looks++; if (run.mode === "day") run.cost += LATE; run.seen = true; sight.begin(sight.now.cur, G.beat.sight[1] - run.from);
+  }
+  function split() { // how this ride stands against the best one so far
+    if (run.mode !== "day") return; run.splits.push(+(run.t + run.cost).toFixed(1)); const old = run.past.best[0]?.splits?.[run.splits.length - 1]; if (old === undefined || G.noteT > 0) return;
+    const d = run.splits.at(-1) - old; G.note = say(d <= 0 ? "ahead" : "behind").replace("{n}", Math.abs(d).toFixed(1)); G.noteT = 2.2;
+  }
+  function back() { // after a fall: the sand before the stretch where it happened, and the clock has not stopped
+    const p = sight.again(); ride.reset({ ...p, crew: [...save.alive], raiders: 0, glance: false }); ride.steals = true; ride.auto = false; ride.input.steer = 0; ride.input.drift = false; stage.ride();
+    Object.assign(G, { lost: null, lostT: 0, stale: input.hold, raidersLeft: 0, last: [ride.X[0], ride.Z[0]], noteT: 0 }); fade(false);
+    if (run.mode !== "story") return; const i = sight.now.cur; run.same = run.stuck === i ? run.same + 1 : 1; run.stuck = i; // the story never holds anybody up for good:
+    if (run.bent > 1) sight.now.easy = true; if (run.same % 2 === 0) { run.seen = true; sight.begin(i, G.beat.sight[1] - run.from); } // lost twice in one place, he looks again, and the bend can be steered
+  }
+  const nameOf = words => words === day() ? "Today's ride" : /-/.test(words) ? "The ride of " + words : "This ride";
+  const kept = () => save.alive.filter(Boolean).length, KEPT = ["You came through alone.", "One of your three came through.", "Two of your three came through.", "All three came through."];
+  const cells = (...c) => c.map(textContent => el("td", { textContent }));
+  const yours = (past, words, row) => past.best.length ? el("table", { className: "times" }, el("caption", { textContent: words === day() ? "Your times today" : "Your times on this ride" }), ...past.best.map((b, i) => el("tr", { className: b === row ? "you" : "" }, ...cells(i + 1, b.name || "You", clock(b.secs), b.kept + " of 3", "try " + b.tries)))) : "";
+  const everybody = b => el("table", { className: "times" }, el("caption", { textContent: b.total > 1 ? `Today, ${b.total} riders` : b.total ? "Today, one rider so far" : "Nobody has ridden today yet" }), ...[...b.top, ...(b.you?.secs ? [b.you] : [])].map(q => el("tr", { className: q.you ? "you" : "" }, ...cells(q.place, q.name, clock(q.secs), q.kept + " of 3", "try " + q.tries))));
+  const linkTo = (words, secs, by) => { const u = new URL(location.origin + location.pathname); u.searchParams.set("race", words); if (secs) u.searchParams.set("beat", Math.round(secs * 10)); if (by) u.searchParams.set("by", by); return u.href; };
+  function ending() {
+    if (G.state !== "ride" || !run) return; G.state = "title"; line(); hud(); ride.auto = true; input.steer = 0; ride.input.steer = 0; ride.input.drift = false; const r = run, n = kept(), today = r.words === day();
+    const secs = +(r.t + r.cost).toFixed(1), was = r.past.best[0]?.secs; r.past.tries++; const row = { name: store.get("-name") || "", secs, kept: n, tries: r.past.tries, falls: r.falls, looks: r.looks, splits: r.splits, at: Date.now() };
+    r.past.best.push(row); r.past.best.sort((a, b) => a.secs - b.secs); r.past.best.length = Math.min(5, r.past.best.length); putTimes(r.words, r.past);
+    const m = r.marks, got = secs <= m.gold ? "Gold." : secs <= m.silver ? `Silver. Gold is ${clock(m.gold)}.` : secs <= m.bronze ? `Bronze. Silver is ${clock(m.silver)}.` : `Bronze is ${clock(m.bronze)}.`;
+    const falls = r.falls === 0 ? "No falls." : r.falls === 1 ? "One fall." : r.falls + " falls.", looks = r.looks > 1 ? ` You looked ${r.looks === 2 ? "twice" : r.looks + " times"}.` : "";
+    const other = race?.words === r.words && race.secs ? el("p", { className: "goal", textContent: secs < race.secs ? `You beat ${race.by} by ${(race.secs - secs).toFixed(1)} s.` : `${race.by} is ahead by ${(secs - race.secs).toFixed(1)} s.` }) : "";
+    const table = el("div"), draw = () => table.replaceChildren(yours(r.past, r.words, row)), where = el("p", { className: "goal" }); draw(); where.hidden = true;
+    const send = async () => { const b = today && row.name && store.get("-shown") ? await sendTime({ ride: r.words, name: row.name, secs, kept: n, tries: row.tries, falls: r.falls, splits: r.splits }) : null; if (!b || !table.isConnected) return; where.textContent = `${b.you.place === 1 ? "The best time today" : `Number ${b.you.place} today`}, of ${b.total}.`; where.hidden = b.total < 2; table.replaceChildren(everybody(b)); };
+    let told = false; // a name goes on the board only once they have read, beside the box, that everybody will see it
+    const box = el("input", { type: "text", id: "name", autocomplete: "off", spellcheck: false, maxLength: 16, value: row.name }), form = el("form", { onsubmit: e => { e.preventDefault(); const x = box.value.trim().slice(0, 16); if (!x) return; for (const b of r.past.best) b.name ||= x; store.set("-name", x); if (told) { store.set("-shown", true); row.name = x; } putTimes(r.words, r.past); draw(); form.hidden = true; again.focus(); send(); } }, el("label", { htmlFor: "name", textContent: "Your name" }), box, el("button", { type: "submit", className: "btn", textContent: "Save" })); form.hidden = !!row.name;
+    if (today && !store.get("-shown")) readBoard(r.words).then(b => { if (b && form.isConnected && !told) { told = true; form.hidden = false; form.append(el("p", { className: "quiet", textContent: "It goes on today's board, for everybody to see." })); } });
+    const again = button("Ride it again", () => setOff(r.words), "main"); again.dataset.focus = "";
+    const link = button("Challenge a friend", async () => { const url = linkTo(r.words, secs, row.name), text = `I rode this in ${clock(secs)}. Beat me.`; try { if (navigator.share && touch()) await navigator.share({ title: UI.title, text, url }); else { await navigator.clipboard.writeText(url); link.textContent = "Link copied"; } } catch (e) { if (e?.name === "AbortError") return; const i = el("input", { type: "text", readOnly: true, value: url }); i.setAttribute("aria-label", "The link"); link.replaceWith(i); i.focus(); i.select(); } });
+    panel("extras result", el("h2", { textContent: clock(secs) }), el("p", { textContent: `${was !== undefined && secs < was ? "Your best yet. " : ""}${got}` }), other, where, el("p", { className: "goal", textContent: `${KEPT[n]} ${falls}${looks}` }), el("div", { className: "row" }, again, button("A new ride", () => setOff(dealt())), link, button("Stop here", () => title())), form, table); send();
+  }
+  // the page the title opens: today's ride and its board, or a ride nobody has had
+  function timed() {
+    const past = timesOf(day()), table = el("div", {}, yours(past, day())), go = button("Today's ride", () => setOff(), "main"); go.dataset.focus = "";
+    panel("extras result", el("h2", { className: "small", textContent: "Timed rides" }), el("p", { textContent: "Today's ride is the same for everybody. A new ride has never been ridden." }), el("div", { className: "row" }, go, button("A new ride", () => setOff(dealt())), button(UI.back, () => title())), table);
+    readBoard(day()).then(b => { if (b && table.isConnected && (b.total || !past.best.length)) table.prepend(everybody(b)); });
+  }
+
   // ---------- title, extras, verses ----------
   const mood = (m, s = 0) => world.mood?.(m, s);
   function backdrop(m, at) {
@@ -138,13 +205,15 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     stage.ride();
   }
   function title() {
-    const n = save.ride, there = save.walking && !save.cp ? 0 : n; // the desert behind the title is the one you'll ride into
+    home(); const n = save.ride, there = save.walking && !save.cp ? 0 : n; // the desert behind the title is the one you'll ride into
     G.state = "title"; G.paused = false; line(); hud(); fade(false); hush(); backdrop(there ? RIDES[there].mood : "morning", RIDES[there].at);
     const has = save.ride > 0 || save.cp > 0 || save.walking; let sure = false;
-    const fresh = button(has ? UI.again : UI.play, () => { if (has && !sure) { sure = true; fresh.textContent = UI.sure; return; } wake(); Object.assign(save, { ride: 0, cp: 0, cuts: [], alive: [true, true, true], walking: true }); keep(); sing(0); }, has ? "" : "main");
+    const again = button(has ? UI.again : UI.play, () => { if (has && !sure) { sure = true; again.textContent = UI.sure; return; } wake(); Object.assign(save, { ride: 0, cp: 0, cuts: [], alive: [true, true, true], walking: true, eye: "" }); keep(); sing(0); }, has ? "" : "main");
     const snd = button(save.sound ? UI.soundOn : UI.soundOff, () => { setSound(!save.sound); snd.textContent = save.sound ? UI.soundOn : UI.soundOff; });
+    const top = open() && timesOf(day()).best[0], today = race && !race.done ? el("p", { className: "goal", textContent: race.secs ? `${race.by} rode this one in ${clock(race.secs)}.` : `${race.by} sent you a ride.` }) : top ? el("p", { className: "goal", textContent: `Your best today: ${clock(top.secs)}` }) : "";
+    const dare = race && !race.done ? button(race.secs ? "Beat it" : "Ride it", () => { race.done = true; setOff(race.words); }, "main") : ""; if (dare) again.classList.remove("main");
     panel("title", el("h1", {}, UI.title, " ", el("span", { lang: "ar", dir: "rtl", textContent: UI.titleAr })), el("p", { className: "under", textContent: UI.under }), el("p", { textContent: UI.premise }),
-      el("div", { className: "row" }, has && button(UI.cont, () => { wake(); sing(save.ride); }, "main") || "", fresh, snd, button(UI.extras, openExtras)), canFill && el("p", { className: "tip", textContent: UI.full }), cloth({ done: save.done ? 6 : n, known: save.done }));
+      el("div", { className: "row" }, dare, has ? button(UI.cont, () => { wake(); sing(save.ride); }, dare ? "" : "main") : again, open() ? button("Timed rides", timed) : "", has ? again : "", snd, button(UI.extras, openExtras)), today, canFill && el("p", { className: "tip", textContent: UI.full }), cloth({ done: save.done ? 6 : n, known: save.done }));
   }
   function openExtras() { G.state = "extras"; stage.cast(); extras({ view: stage.view, back: () => { hush(); title(); } }); }
 
@@ -168,7 +237,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     const was = G.n, n = was + 1; leaveBehind();
     Object.assign(save, { ride: n, cp: 0, cuts: [] });
     Object.assign(G, { n, i: 0, beat: null, wait: 0, note: "", noteT: 0, raidersLeft: 0, retry: false, song: 0, was, sung: "" });
-    ride.glances = n !== 2 && n !== 4; if (RIDES[n].beats[0]?.cp) mark(); mood(RIDES[n].mood, 13); line();
+    ride.glances = n !== SEEN && n !== 4; if (RIDES[n].beats[0]?.cp) mark(); mood(RIDES[n].mood, 13); line();
   }
   function carryOn(dt) {
     const t = G.song += dt, n = G.n, now = t < SONG.after ? "" : t < SONG.name - 0.5 ? "after" : t < SONG.first ? "name" : t < SONG.second ? "first" : t < SONG.goal ? "second" : "goal";
@@ -244,15 +313,16 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   // ---------- the rides ----------
   let cpState = null, told = null;
   function start(cp = 0, from) {
-    const n = G.n, data = RIDES[n], here = G.state === "verse"; panel(); skip.hidden = true; line(); fade(false); hush();
+    const n = G.n, data = RIDES[n], here = G.state === "verse"; if (n !== DAY) run = null; panel(); skip.hidden = true; line(); fade(false); hush();
     G.state = "ride"; G.paused = false; G.song = null; song(); storm = here ? 0 : (stormNow = world.storm = 0);
-    ride.glances = n !== 2 && n !== 4; // no looking back between rocks or in the storm
+    ride.glances = n !== SEEN && n !== 4 && n !== DAY; // no looking back between rocks or in the storm
     if (!here) { // after a loss, or straight off the crest. From a verse you are already riding, so nothing moves
       clearThings(); mood(data.mood, from ? 4 : 0);
       const at = from || cpState?.[n]?.[cp] || { x: data.at[0], z: data.at[1], head: undefined };
       ride.reset({ x: at.x, z: at.z, ...(at.head === undefined ? {} : { head: at.head }), crew: [...save.alive], raiders: 0, glance: ride.glances });
     }
     ride.auto = false; ride.input.steer = 0; ride.input.drift = false; stage.ride(here || !!from);
+    ride.surges = n === DAY; // only a timed ride is worth running for
     Object.assign(G, { retry: false, stale: input.hold, i: cp, beat: null, wait: 0, clock: 0, dist: 0, last: [ride.X[0], ride.Z[0]], raidersLeft: 0, lost: null, lostT: 0, note: "", noteT: 0, end: 0, landed: false });
     if (n === 5) buildShip(here ? 560 : 380);
     keep();
@@ -267,7 +337,9 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     if (b.cp) { save.cp = G.i; keep(); cpState ||= {}; (cpState[G.n] ||= {})[G.i] = { x: ride.X[0], z: ride.Z[0], head: ride.head }; }
     if (b.storm !== undefined) storm = b.storm;
     if (b.raiders) { G.raidersLeft = b.raiders; ride.spawnRaiders?.(b.raiders); hit("sign"); }
-    if (b.pass) buildPass(b.pass);
+    if (b.sight) { // picked up again half way through the story's ride, the first stretches are already behind you
+      if (!sight.now) { const from = b.sight[0]; if (!run && !save.eye) { save.eye = dealt(); keep(); } run ||= fresh("story", story(save.eye), { saw: G.saw ?? -1 }); run.from = from; sight.build(run.list.slice(from)); } ride.steals = true; G.raidersLeft = 0; run.seen = run.saw >= G.i || (run.mode === "day" ? run.past.tries > 0 : save.done); sight.begin(b.sight[0] - run.from, b.sight[1] - run.from);
+    }
     if (b.rival) { rivalOn = true; ride.startRival?.({ side: b.rival }); second(); hit("sign"); }
     if (b.norival) { rivalOn = false; ride.leaveRival(); }
     if (b.ship && !ship) buildShip();
@@ -281,16 +353,18 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   const done = () => { line(); G.beat = null; G.i++; G.wait = 0; if (RIDES[G.n].beats[G.i]?.cp) mark(); }; // what is done stays done
   function lose(why) {
     if (G.state !== "ride" || G.lost) return;
-    G.lost = why; G.lostT = 0; line(LOSS[why]); if (pass && G.beat?.until === "pass") { G.tries ||= {}; G.tries[G.i] = (G.tries[G.i] || 0) + 1; }
+    if (run) { run.falls++; if (why === "wide" || why === "crash") run.bent++; } G.lost = why; G.lostT = 0; line(LOSS[why]);
   }
   const bearing = (x, z) => wrap(Math.atan2(x - ride.X[0], z - ride.Z[0]) - ride.head); // positive is to the left
 
   function updateRide(dt) {
     const data = RIDES[G.n], I = ride.input;
     I.steer = G.lost || G.end ? 0 : input.steer; G.stale &&= input.hold; I.drift = !G.lost && !G.end && !G.stale && input.hold;
-    pick(); for (let k = Math.ceil(dt * 120), i = 0; i < k; i++) ride.step(dt / k);
+    pick(); const busy = sight.busy(); if (busy) { I.steer = 0; I.drift = false; if (run?.seen && input.pressed && (sight.now.phase === "run" || sight.now.t > 0.2)) sight.skip(); if (input.hold) G.stale = true; } else if (!G.lost && !G.end) sight.help(I.steer, dt); sight.step(dt); const slow = busy ? 0.07 : 1; for (let k = Math.ceil(dt * 120), i = 0; i < k; i++) ride.step(dt * slow / k);
     const moved = Math.hypot(ride.X[0] - G.last[0], ride.Z[0] - G.last[1]); if (moved < 20) G.dist += moved; G.last = [ride.X[0], ride.Z[0]]; // a jump is a reset, not travel
-    status(); if (G.lost || G.end) pointer(); G.clock += dt; G.noteT -= dt; tidy(dt); followOmen(dt);
+    status(); breath(); if (G.lost || G.end) pointer(); G.clock += dt; G.noteT -= dt; tidy(dt); followOmen(dt);
+    if (run && sight.now && !busy && !run.over) run.t += dt;
+    if (G.lost && sight.now && run) { G.lostT += dt; if (G.lostT > 0.7) fade(true, LOSS[G.lost]); if (G.lostT > 1.9) back(); return; }
     if (G.lost) { G.lostT += dt; if (G.lostT > 1.4) fade(true, LOSS[G.lost]); if (G.lostT > 2.8) { const why = G.lost; start(save.cp); G.retry = true; G.lastLoss = why; fade(false); } return; }
     if (!G.end && G.n === 5 && cables.length && cables.every(q => q.cut)) G.end = 0.001; // came back to a save made while it was falling
     if (G.end) { thumb(); return updateFall(dt); }
@@ -299,7 +373,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     if (G.song !== null) text = carryOn(dt);
     else if (!G.beat) {
       const b = data.beats[G.i];
-      if (!b) return G.n === 5 ? undefined : onward();
+      if (!b) return G.n === 5 ? undefined : G.n === DAY ? ending() : onward();
       G.wait += dt; if (G.wait >= (G.retry ? Math.min(2.5, b.after || 0) : b.after || 0)) begin(b);
     }
     const b = G.beat, f = G.f;
@@ -308,7 +382,6 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
       if (b.say) {
         if (b.say === "north") text = facing(0.5) ? say(I.drift ? "letgo" : "northon") : say("north", sideName(-wrap(f.target - ride.head)));
         else if (b.say === "hard") text = say("hard", sideName(-wrap(f.target - ride.head)));
-        else if (b.say === "rock") text = guide(I, dt);
         else if (b.say === "beside") text = f.t < 5 ? say("beside") : "";
         else if (b.say === "ship") text = f.t < 9 || !cables.some(c => c.cut) ? say("ship") : "";
         else if (b.say === "drum") { const e = -wrap(f.target - ride.head); text = Math.abs(e) < 0.25 ? say("drumon") : say("drum", sideName(e)); }
@@ -319,12 +392,14 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
       else if (u === "steer") { if (Math.abs(I.steer) > 0.4) { f.on += dt; f.used.add(Math.sign(I.steer)); } if (f.used.size > 1 || f.on > 2.5) { learned.add("steer"); done(); } }
       else if (u === "north") { if (f.t > 40 && !I.drift && facing(0.45)) done(); }
       else if (u === "raiders") { if (b.limit && f.t > b.limit) lose("reached"); else if (G.raidersLeft <= 0) done(); }
-      else if (u === "pass") {
-        const p = pass, near = q => Math.hypot(q.x - ride.X[0], q.z - ride.Z[0]);
-        if (near(p.entry) < 45) p.inside = true;
-        let at = 0; p.path.forEach((q, i) => { if (near(q) < near(p.path[at])) at = i; }); p.at = at;
-        if (p.inside && at >= p.path.length - 2) done(); // out from between the last rocks
-        else if (G.dist - p.start > p.len * 1.5 + 60) lose("missed");
+      else if (u === "sight") {
+        const s = sight.now, far = s.list.length, told = run.new; if (s.phase === "ride" && run.saw < G.i) { run.saw = G.i; if (run.mode === "story") G.saw = G.i; } // what has been seen once can be skipped
+        if (s.phase === "run" && told.has(s.does)) { text = LINES["sees_" + s.does]; meet(s.does); } else if (s.phase === "hand" || s.phase === "run") text = say(run.seen ? "again" : "sees"); else if (s.phase !== "ride") text = "";
+        else if ((run.mode === "story" || run.first) && G.i === 0 && s.cur === 0 && s.t < 4.5) text = say("now"); else if (ride.surges && told.has("surge") && !s.way && s.cur && ride.breath >= 1) text = say("run"); else if (run.bent || told.has("bend")) text = guide(I);
+        const w = sight.ridden(dt); if (w === "left") lose("left");
+        else if (w === "raid") { const n = run.mode === "story" ? 2 : 3; G.raidersLeft += n; ride.spawnRaiders(n); hit("sign"); G.note = say("aboard"); G.noteT = run.mode === "story" ? 5 : 2.4; }
+        else if (w) { hit("drum", { side: 0 }); drum(0); split(); if (s.was === "long") meet("bend"); if (s.cur === far && run.from + far === run.list.length) run.closing = true; else if (s.cur >= b.sight[1] - run.from) done(); }
+        if (run.closing && G.raidersLeft <= 0 && !G.lost && G.beat === b) { run.over = true; done(); } // the ride is not over while there are raiders on the tail
       }
       else if (u === "dodge") { if (b.limit && f.t > b.limit) done(); }
       else if (u === "leg") {
@@ -348,26 +423,22 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     const lesson = text && b && G.song === null ? b.say : ""; thumb(UI.drift, cue && text ? cue : lesson === "lean" ? (I.steer ? "drift" : "steer") : lesson === "steer" || lesson === "shout" ? lesson : "");
     drawSecond(dt); show(target());
   }
-  // between the rocks: which way, then shout, then drift, each said when it is time to do it
+  // round the tight bend: which way, then shout, then drift, each said when it is time to do it
   let cue = "";
-  function guide(I, dt) {
-    const p = pass; if (!p) return ""; const s = p.at * p.step, side = sideName(p.side), left = Math.abs(wrap(p.exit.h - ride.head)), held = ride.hook > 0 || ride.hookIn > 0;
-    if (I.drift && s > p.bend - 45) p.drifted += dt;
-    if (s < p.bend - 25) {
-      if (I.drift) return say("wait"); // turning now would only take you into the wall
-      if (s > p.bend - 80 && !held) { cue = "shout"; return say("brace"); }
-      return say("rock", side);
-    }
-    if (left < 0.2 || s > p.end + 6) return I.drift ? say("letgo") : say("through");
-    cue = "drift"; if (I.drift && ride.dir !== p.side) { cue = "steer"; return say("other_way", side); } return I.drift ? say("round") : say("bend", side);
+  function guide(I) {
+    const q = sight.guide; if (!q) return ""; const side = sideName(q.side), held = ride.hook > 0 || ride.hookIn > 0, u = q.u;
+    if (u > q.bend[1] + 4 || (u > q.bend[1] - 46 && !I.drift && q.drifted)) return I.drift ? say("letgo") : ""; if (u < q.bend[0] - 28) { if (I.drift) return say("wait"); if (!held) { cue = "shout"; return say("brace"); } return say("rock", side); }
+    cue = "drift"; if (I.drift && ride.dir !== q.side) { cue = "steer"; return say("other_way", side); } return I.drift ? (u > q.bend[1] - 16 ? say("letgo") : say("round")) : say("bend", side);
   }
   // what went wrong between the rocks, so the next try is a better one
-  const rockLoss = () => { const p = pass; return !p || G.beat?.until !== "pass" ? "crash" : p.at * p.step < p.bend - 15 ? "early" : p.drifted < 0.5 ? "wide" : "crash"; };
+  const rockLoss = () => sight.now ? sight.why() : "crash";
+  let wind = "";
+  function breath() { const on = ride.surges && !!sight.now && !sight.busy() && G.state === "ride", w = on ? ride.breath.toFixed(2) + (ride.breath >= 1 ? " ready" : ride.surging > 0 ? " running" : " resting") : ""; if (w === wind) return; wind = w; const [k, how] = w.split(" "); if (k) document.body.style.setProperty("--wind", how === "running" ? (ride.surging / 2.4).toFixed(2) : k); document.body.dataset.wind = how || ""; }
   function status() {
     if (G.end) return hud(); // nothing over the picture while the ship comes down
     const beats = RIDES[G.n].beats, N = beats.length, left = G.raidersLeft;
-    hud({ crew: ride.alive.map(Boolean), goal: G.song !== null ? "" : left > 0 && G.beat?.raiders ? UI.raidersLeft(left) : GOALS[G.n], ropes: G.n === 5 && cables.length ? cables.map(c => c.cut).sort((a, b) => b - a) : null,
-      along: G.end ? 1 : G.song !== null ? 0 : +(clamp((G.i + (G.beat ? 0.5 : 0)) / (N - 0.5), 0, 1)).toFixed(3), knots: beats.map((b, i) => b.cp && i ? +(i / (N - 0.5)).toFixed(3) : 0).filter(Boolean) });
+    hud({ crew: ride.alive.map(Boolean), goal: G.song !== null ? "" : left > 0 && (G.beat?.raiders || sight.now) ? UI.raidersLeft(left) : G.n === DAY ? "" : GOALS[G.n], ropes: G.n === 5 && cables.length ? cables.map(c => c.cut).sort((a, b) => b - a) : null,
+      clock: run?.mode === "day" && sight.now && !sight.busy() ? clock(run.t + run.cost) : "", along: sight.now ? +((run.from + sight.done * sight.now.n) / run.list.length).toFixed(3) : G.n === SEEN || G.n === DAY ? (G.i ? 1 : 0) : G.end ? 1 : G.song !== null ? 0 : +(clamp((G.i + (G.beat ? 0.5 : 0)) / (N - 0.5), 0, 1)).toFixed(3), knots: G.n === SEEN || G.n === DAY ? (run?.list.looks || LOOKS).slice(1).map(([a]) => +(a / (run?.list.looks || LOOKS).at(-1)[1]).toFixed(3)) : beats.map((b, i) => b.cp && i ? +(i / (N - 0.5)).toFixed(3) : 0).filter(Boolean) });
   }
   // the thing to head for just now, or nothing
   const spotAt = v();
@@ -376,14 +447,11 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     const ahead = (dir, d, up) => spotAt.set(ride.X[0] + Math.sin(dir) * d, ride.C0y + up, ride.Z[0] + Math.cos(dir) * d);
     if (u === "north") return omen ? spotAt.copy(omen.position).setY(omen.position.y + 118) : null;
     if (u === "leg") return ahead(G.f.target, 42, 9);
-    if (u === "pass" && pass) { const p = pass.inside ? wayOn(54) : pass.entry; return spotAt.set(p.x, height(p.x, p.z) + (pass.inside ? 10 : 16), p.z); } // it leads you round
     if (u === "cables") return ride.seek && spotAt.copy(ride.seek).setY(ride.seek.y + 15);
     return null;
   }
   // the cable to go for: the nearest, and it stays that one unless another is a good deal nearer, so the mark doesn't jump about
-  const lane = {}, wayOn = far => pass.path[Math.min(pass.path.length - 1, pass.at + Math.round(far / pass.step))];
-  function pick() { let best = null, d = 1e9; ride.narrows = !!pass && G.beat?.until === "pass"; ride.lane = ride.narrows && pass.inside ? Object.assign(lane, wayOn(40), { side: pass.side, out: Math.abs(wrap(pass.exit.h - ride.head)) < 0.2 || pass.at * pass.step > pass.end }) : null;
-    if (ride.narrows && pass.inside && (G.tries?.[G.i] || 0) >= 2) { ride.seek = wayOn(42); return; } // twice lost here: the worm answers the hands more tightly
+  function pick() { let best = null, d = 1e9; if (!sight.now) { ride.narrows = false; ride.lane = null; }
     if (!G.lost && !G.end) for (const c of cables) if (!c.cut) { const e = Math.hypot(c.b.x - ride.X[0], c.b.z - ride.Z[0]) - (c.b === ride.seek ? 30 : 0); if (e < d) { d = e; best = c.b; } } ride.seek = best; }
   const eye = v();
   function show(p) {
@@ -393,6 +461,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     const far = Math.hypot(p.x - ride.X[0], p.z - ride.Z[0]); pointer({ far: G.beat?.until === "leg" || far < 60 ? "" : Math.round(far / 10) * 10 + " m", x: (x + 1) / 2 * w, y: Math.max(edge && !touch() ? m : 92, Math.min(touch() && Math.abs(x) * w / 2 > w / 2 - 250 ? h - (edge ? 190 : 215) : h, (1 - y) / 2 * h)), edge, turn: Math.atan2(-y * h, x * w) });
   }
   function drawSecond(dt = 1 / 60) {
+    if (sight.shows) { const w = second(); w.group.visible = true; otherRider.visible = false; for (const m of w.group.children) if (m.isMesh) m.castShadow = true; w.update(sight.ghost.frame, 0.12, 21); sight.drawFolk(w, dt); return; }
     if (ship) { ship.tick?.(G.T); for (const c of cables) { c.node?.getWorldPosition(c.a); c.mesh?.set?.(c.a, c.b, c.cut, dt); } }
     if (held?.pose) {
       const F = { p: v(), t: v(), u: v(), b: v() };
@@ -413,13 +482,13 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   const met = u => live() && G.beat?.until === u;
   const listen = (name, fn) => ride.on(name, d => { if (G.state === "ride" || G.state === "foot") hit(name, d); if (live()) fn?.(d || {}); });
   listen("shout", () => { learned.add("shout"); if (met("shout")) done(); });
-  listen("hooked"); listen("drift"); listen("throw");
+  listen("hooked"); listen("drift"); listen("throw"); listen("ready"); listen("surge", () => { meet("surge"); run?.new.delete("surge"); });
   listen("release", ({ held: h = 1, quality }) => { if (h >= 0.7 && met("lean")) { learned.add("lean"); done(); } else if (h >= 0.7 && met("north") && facing(0.6)) done(); else if (h < 0.7 && (met("lean") || met("north"))) { G.note = say("longer"); G.noteT = 1.8; } });
-  listen("raider", () => { G.raidersLeft--; });
+  listen("raider", () => { G.raidersLeft--; if (sight.now && G.raidersLeft <= 0 && ride.by !== "taken") { G.note = say("loose"); G.noteT = 1.6; } ride.by = ""; });
   listen("reached", () => lose("reached"));
   listen("lost", ({ kind, i }) => {
     if (kind === "prophet" || kind === "child") return lose(kind);
-    if (kind === "crew") { const k = save.alive[i] ? i : save.alive.indexOf(true); if (k >= 0) save.alive[k] = false; keep(); G.note = GONE; G.noteT = 3.5; }
+    if (kind === "crew") { const k = save.alive[i] ? i : save.alive.indexOf(true); if (k >= 0) save.alive[k] = false; keep(); G.note = sight.now ? say(ride.by) : GONE; G.noteT = 3; if (run && !run.over) run.cost += HARD; }
   });
   listen("slipping", ({ kind }) => { G.note = SLIPPING[kind]; G.noteT = 1.6; });
   listen("overheld", () => lose("overheld"));
@@ -476,7 +545,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     G.state = "last"; hit("name", { name }); hit("verse", { last: true });
     Object.assign(save, { ride: 0, cp: 0, cuts: [], name, done: true, walking: false });
     const n = save.alive.filter(Boolean).length; save.alive = [true, true, true]; keep();
-    panel("verse last", verse(LAST(name)), el("div", { className: "row" }, button(UI.quit, () => cut(() => { scenery.clear(); title(); }), "main"), el("p", { className: "goal", textContent: CREW_END[n] })), cloth({ done: 6, known: true }));
+    panel("verse last", verse(LAST(name)), el("div", { className: "row" }, button("Today's ride", () => cut(() => { scenery.clear(); setOff(); }), "main"), button(UI.quit, () => cut(() => { scenery.clear(); title(); })), el("p", { className: "goal", textContent: CREW_END[n] })), cloth({ done: 6, known: true }));
   }
 
   // ---------- pause ----------
@@ -484,10 +553,10 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   function pause() {
     if (G.paused || !playing() || G.state === "quiet") return;
     G.paused = true; drop(); if (started) sound.stop?.();
-    const snd = button(save.sound ? UI.soundOn : UI.soundOff, () => { save.sound = !save.sound; keep(); snd.textContent = save.sound ? UI.soundOn : UI.soundOff; });
+    const snd = button(save.sound ? UI.soundOn : UI.soundOff, () => { save.sound = !save.sound; if (aside) aside.sound = save.sound; keep(); snd.textContent = save.sound ? UI.soundOn : UI.soundOff; });
     panel("pause", el("h2", { textContent: UI.paused }), el("div", { className: "stack" },
       button(UI.resume, resume, "main"),
-      button(UI.restart, () => { G.paused = false; rejoin(); if (G.state === "foot") walk(); else { save.cp = 0; save.cuts = []; cpState = null; start(0); } }),
+      button(UI.restart, () => { G.paused = false; rejoin(); if (G.state === "foot") walk(); else if (G.n === DAY) setOff(run.k); else { save.cp = 0; save.cuts = []; cpState = null; start(0); } }),
       snd, button(UI.quit, () => { G.paused = false; skip.hidden = true; thumper.visible = false; bodyOf(comingFrame).on = false; rejoin(); title(); })));
   }
   const rejoin = () => { if (started) { started = false; wake(); } };
@@ -506,7 +575,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     // where the desert should be and how thick the air is
     stormNow += clamp(storm - stormNow, -dt * 0.25, dt * 0.25); world.storm = stormNow;
     const rb = rideBody(); if (rb) rb.on = G.state === "ride" || G.state === "title" || G.state === "verse";
-    if (started) sound.set?.({ ride: G.n + 1, mode: G.state === "ride" && G.song !== null && !["", "goal"].includes(G.sung) ? "song" : G.state === "title" || G.state === "extras" ? "title" : G.state === "foot" ? "foot" : G.state === "ride" ? (G.end ? "end" : "ride") : G.state === "verse" || G.state === "last" ? "song" : "end",
+    if (started) sound.set?.({ ride: G.n === DAY ? 3 : G.n + 1, mode: G.state === "ride" && G.song !== null && !["", "goal"].includes(G.sung) ? "song" : G.state === "title" || G.state === "extras" ? "title" : G.state === "foot" ? "foot" : G.state === "ride" ? (G.end ? "end" : "ride") : G.state === "verse" || G.state === "last" ? "song" : "end",
       threat: G.state === "ride" && (G.raidersLeft > 0 || ride.rival || ship) ? 1 : G.state === "foot" && foot.step === "coming" ? 1 : 0,
       lean: clamp((ride.lean || 0) / 1.3, 0, 1), danger: clamp(ride.danger ?? (ride.held - 1.5) / 2.7, 0, 1), speed: G.state === "ride" ? clamp((ride.speed || 0) / 40, 0, 1) : 0, storm: stormNow, wide: clamp(ride.wide || 0, 0, 1), crew: G.state === "ride" ? ride.alive.filter(Boolean).length / Math.max(1, ride.alive.length) : 0 });
   }
@@ -515,7 +584,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   async function warm(draw) {
     G.T ||= 0; G.end ||= 0; // nothing has run yet, and the hanging worm moves by the clock
     backdrop(RIDES[0].mood, RIDES[0].at); scenery.add(kid, them); [0, 1, 2].forEach(i => scenery.add((quiet.crew ||= [])[i] ||= crew(i)));
-    try { buildShip(); drawSecond(0); seeShip(ride.head, 900); addRock(ride.X[0] + 60, ride.Z[0], 14, 40, 3); await draw(); }
+    try { buildShip(); drawSecond(0); seeShip(ride.head, 900); addRock(ride.X[0] + 60, ride.Z[0], 14, 40, 3); sight.warm(ride.X[0] + 30, ride.Z[0]); await draw(); }
     finally { scenery.clear(); clearThings(); }
   }
 
@@ -523,11 +592,12 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   function boot() {
     const n = parseInt(params.get("ride"), 10);
     if (n >= 1 && n <= 6) { save.walking = n === 1 && !save.walked; if (save.ride !== n - 1) { save.ride = n - 1; save.cp = 0; save.cuts = []; } G.n = n - 1; sing(n - 1); }
+    else if (n === DAY + 1) setOff(); // ?ride=7: today's ride
     else title();
   }
-  Object.assign(G, { warm, boot, update, pause, resume, drop, wake, input, save, sound, title, sing, start, walk, lose, quiet, foot, coming });
+  Object.assign(G, { lookAgain, setOff, dealt, timed, warm, boot, update, pause, resume, drop, wake, input, save, sound, title, sing, start, walk, lose, quiet, foot, coming });
   return Object.defineProperties(G, {
-    pass: { get: () => pass }, ship: { get: () => ship }, cables: { get: () => cables },
+    sight: { get: () => sight }, run: { get: () => run }, canLook: { get: () => !!run && !run.over && G.state === "ride" && !G.lost && G.beat?.until === "sight" && sight.open() }, ship: { get: () => ship }, cables: { get: () => cables },
     inPlay: { get: () => !G.paused && (G.state === "ride" || G.state === "foot") }
   });
 }

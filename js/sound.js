@@ -313,6 +313,10 @@ export class Sound {
     const t = this.ctx.currentTime, s = this.state, w = (s.ride - 1) / 5, side = data.side ? Math.sign(data.side) : pick([-1, 1]);
     switch (name) {
       case "shout": this._call(t); break;
+      case "surge": // it gathers itself and runs: hide and sand, low, then the wind of it
+        this._groan(t + 0.12, 0.9, 1.9, rnd(-0.2, 0.2)); this._play("sub", { when: t + 0.1, gain: 0.3, dur: 2.2, fout: 0.9, rate: 1.12 }); this._play("pour", { when: t + 0.15, at: 11.3, dur: 2.6, gain: 2.2, fin: 0.12, fout: 1.3, hp: 150 });
+        this._breath({ when: t + 0.1, gain: 0.42, a: 0.5, d: 1.9, f: 500, f2: 2400, q: 0.7, send: 0.25 }); this._drum(t + 0.3, 0.6); this._drum(t + 0.48, 0.8); break;
+      case "ready": this._groan(t + 0.5, 0.35, 0.9, rnd(-0.3, 0.3)); break; // a good drift, and it is ready to run again
       case "leap": { // off the crest and down onto its back, all from recordings: a push, cloth in the air, both feet on hide, the hooks biting
         const down = t + 0.86;
         this._play("effort", { when: t + 0.02, at: 4.17, dur: 0.42, gain: 0.6, rate: 0.86, fout: 0.14, hp: 120, send: 0.05 });
@@ -388,6 +392,12 @@ export class Sound {
       }
       case "graze": // its side drags along the rock
         this._play("quake", { at: 0.6, dur: 1.4, gain: 0.3, fin: 0.01, fout: 0.9 }); this._breath({ gain: 0.6, a: 0.02, d: 0.9, f: 1800, f2: 420, q: 0.7, grit: true }); this._play("pour", { when: t + 0.05, at: 11.3, dur: 1.8, gain: 2, fin: 0.05, fout: 1.2 }); break;
+      case "sight": { // the wind and the drum go; one low breath, and a slow heart
+        const L = data.len || 5; this._duck(0.1, L, 0.25); this._tone({ out: this.warn, gain: 0.06, a: 0.9, d: L, f: 55, f2: 49, send: 0.5 }); this._tone({ out: this.warn, type: "triangle", gain: 0.022, a: 1.4, d: L, f: 330, f2: 311, trill: 4, depth: 3, send: 0.9 });
+        for (let x = 0.5; x < L; x += 1.15) { this._thumper(t + x, 0.13, this.warn); this._thumper(t + x + 0.24, 0.08, this.warn); } break; }
+      case "sightEnd": this._unhush(); this._breath({ gain: 0.3, a: 0.02, d: 1.1, f: 2600, f2: 500, q: 0.8 }); this._thumper(t, 0.35, this.sfx); break;
+      case "opens": this._play("pour", { out: this.warn, at: 11.3, dur: 3.2, gain: 1.1, fin: 0.25, fout: 1.8 }); this._play("pour", { out: this.warn, when: t + 0.5, at: 4.2, dur: 2.6, gain: 0.7, fin: 0.3, fout: 1.6 }); this._play("quake", { out: this.warn, at: 0.6, dur: 2.4, gain: 0.11, fin: 0.3, fout: 1.4 }); break; // sand going, with no knock at the end of it
+      case "fall": this._play("quake", { out: this.warn, at: 0.6, dur: 2.6, gain: 0.17, fin: 0.05, fout: 1.4 }); this._play("pour", { out: this.warn, when: t + 0.3, at: 11.3, dur: 2.6, gain: 0.9, fin: 0.1, fout: 1.6 }); this._thumper(t + 0.95, 0.45, this.warn); break;
       case "cable": // under tension, then gone
         this._duck(0.55, 0.8);
         this._breath({ gain: 0.9, a: 0.002, d: 0.08, f: 3200, q: 1.2 });
