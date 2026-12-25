@@ -235,7 +235,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     }
     if (f.step !== "leap") place(walking);
     const under = f.step === "coming" || f.step === "missed" || f.step === "leap";
-    worm.group.visible = under; bodyOf(comingFrame).on = under; if (under) worm.update(comingFrame, f.step === "leap" ? 0.5 : 0.35, 21);
+    worm.group.visible = under; bodyOf(comingFrame).on = under; if (under) worm.update(comingFrame, f.step === "leap" ? 0.5 : 0.35);
     stage.footCamera(dt, drivee().position, under ? coming : null, f.step === "leap" ? 9 : 2.5, f.step === "plant" || f.step === "listen");
   }
 

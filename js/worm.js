@@ -6,6 +6,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { GLSL_H, GLSL_SWELL, noises, glslColour, height, rng } from "./world.js";
 import { level, solid } from "./level.js";
 
+export const LIP = 19.2, REIN = 0.95; // where the raised edge is held open, a good three metres ahead of the rider, and how far each hook is from the middle: held in front, like reins
 const HOOK = 20, NF = 361, LIFT = 0.8, TILE = 44 / 6, TAU = Math.PI * 2;
 const url = n => new URL("../assets/" + n, import.meta.url).href;
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -324,7 +325,7 @@ export class Worm {
     return h ? h * k : this.R * 1.016 * taper(x);
   }
   // frame(s, out): s metres back from the mouth -> centre p, forward t, up u, side b
-  update(frame, open = 0.5, plateAt = 21) {
+  update(frame, open = 0.5, plateAt = LIP) {
     this.last = [frame, open, plateAt];
     this.open = Math.max(0, Math.min(1, open)); this.shift = plateAt - 1 - HOOK * this.length / 180;
     const F = this.F, D = this.frames.image.data;
@@ -337,7 +338,7 @@ export class Worm {
     frame(0, F); this.mouth.position.copy(F.p); this.mouth.quaternion.setFromRotationMatrix(M4.makeBasis(F.b, F.t, F.u.clone().negate()));
     // where his hooks bite: on the lip itself
     const lipS = plateAt - 0.95;
-    this.edge.forEach((o, e) => { const a = (e ? 1 : -1) * 2.3 / 7; frame(lipS, F); const r = this.surface(lipS, a); o.position.copy(F.p).addScaledVector(F.u, Math.cos(a) * r).addScaledVector(F.b, Math.sin(a) * r); });
+    this.edge.forEach((o, e) => { const a = (e ? 1 : -1) * REIN / 7; frame(lipS, F); const r = this.surface(lipS, a); o.position.copy(F.p).addScaledVector(F.u, Math.cos(a) * r).addScaledVector(F.b, Math.sin(a) * r); });
     if (ember && (this === second || !second?.group.visible)) ember.position.set(0, -8 * this.R / 7, 0).applyQuaternion(this.mouth.quaternion).add(this.mouth.position);
     if (this.pour) this.#sand();
   }

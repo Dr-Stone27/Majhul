@@ -133,7 +133,7 @@ export class Ride {
     if (!this.boostT) this.boost = Math.max(0, this.boost - dt * 0.55);
     const want = this.over ? V * 0.45 : drift ? V * (0.96 - 0.12 * d) : this.wallow ? V * 0.74 : V * (1 + T.boost * this.boost);
     this.speed = toward(this.speed, want, this.boost > 0 && !drift ? 7 : this.over ? 3 : 0.9, dt); this.dist += this.speed * dt;
-    this.open = toward(this.open, this.shut ? 0.04 : drift ? 0.55 + 0.4 * d : this.glanceT > 0 ? 0.06 : 0.3, 6, dt);
+    this.open = toward(this.open, this.shut ? 0.04 : drift ? 0.6 + 0.35 * d : this.glanceT > 0 ? 0.06 : 0.55, 6, dt);
     const wob = this.wallow ? Math.sin(this.t * 7) * 0.1 * this.wallow : 0;
     const rt = drift ? -this.dir * (0.07 + 0.45 * d) : this.over > 2.2 ? -this.dir * 0.55 : this.yaw * -0.3 + wob; // it tips into the turn, down on the side he leans to
     c.rollTo(dt, rt);
@@ -286,7 +286,7 @@ export class Ride {
 
   shape() { this.chain.shape(); if (this.rival) this.rchain.shape(); }
   render(dt, cam) {
-    this.shape(); this.worm.update(this.frame, this.open, PLATE);
+    this.shape(); this.worm.update(this.frame, this.open);
     const W = this.worm, c = this.chain, F = frameOf(), q = new THREE.Quaternion(), local = (o, i) => { const w = new THREE.Vector3(-c.VX[i], 0, -c.VZ[i]).multiplyScalar(0.42); return w.applyQuaternion(o.getWorldQuaternion(q).invert()); };
     // his feet stay where they are on the hide, so when it tips he goes with it
     const d = this.driver; W.place(d, this.frame, PLATE + 0.62, 0); W.group.updateMatrixWorld(true); d.updateMatrixWorld(true);
@@ -376,8 +376,8 @@ export class Ride {
     const hx = Math.sin(face), hz = Math.cos(face), bx = hz, bz = -hx; // b is his left
     const blend = (a, b, c) => (a + (b - a) * near) * (1 - far) + c * far;
     const th = ease(this.threat) * (1 - far);
-    const back = th * 8 - gl * 1.6 + blend(7.2 + B * 2.5, 6.2, 25) * (1 + narrow * 0.5), off = blend(0, 0.35, -9) * w - gl * 1.6, lift = th * 3.5 + gl * 0.7 + blend(2.2 - B * 0.5, 0.7, 9);
-    const ahead = blend(16, 0, 2), across = blend(0, 0.62, -2) * w, look = blend(1.5 - B * 0.2, 1.0, 0.5);
+    const back = th * 8 - gl * 1.6 + blend(7.2 + B * 2.5, 6.2, 25) * (1 + narrow * 0.5), off = blend(0, 0.35, -9) * w - gl * 1.6, lift = th * 3.5 + gl * 0.7 + blend(2.9 - B * 0.6, 0.7, 9);
+    const ahead = blend(16, 0, 2), across = blend(0, 0.62, -2) * w, look = blend(1.35 - B * 0.15, 1.0, 0.5);
     // the driver himself is not in the camera while he is off the worm
     const at = this.over > 0 ? this.#spot() : (this.anchor ||= v3()).copy(d.position);
     let tx = at.x - hx * back + bx * off, tz = at.z - hz * back + bz * off, ty = at.y + lift;

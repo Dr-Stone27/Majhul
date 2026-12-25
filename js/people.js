@@ -394,8 +394,8 @@ function driver_() {
 
   // Two ropes, each with a hook on the end. On the worm the hooks bite the hide and he hangs off the ropes; on foot he carries them coiled, the hooks swinging.
   const ropes = [new Rope(0.4), new Rope(2.9)], hooks = [hook(), hook()], fists = [0, 1].map(() => mesh(geo("wraps", wraps), ropeMat())), coils = [0, 1].map(() => mesh(geo("coiled", coiled), ropeMat()));
-  G.add2(...ropes.map(r => r.mesh), ...hooks, ...fists, ...coils); G.ropes = ropes;
-  const rig = { how: "carry", bite: [v(), v()], load: [0, 0], dir: v(0, 0, 1), out: 0, belt: false, lean: false }, HANDS = ["haL", "haR"], ELBOWS = ["elL", "elR"], SHOULDERS = ["shL", "shR"], ARM = [0, 1].map(i => { const R = models.driver.J, k = "LR"[i]; return R["sh" + k].distanceTo(R["el" + k]) + R["el" + k].distanceTo(R["wr" + k]) + 0.07 * G.size; });
+  G.add2(...ropes.map(r => r.mesh), ...hooks, ...fists, ...coils); G.ropes = ropes; G.userData.ropes = ropes;
+  const rig = { how: "carry", bite: [v(), v()], load: [0, 0], dir: v(0, 0, 1), out: 0, belt: false, pull: 0 }, HANDS = ["haL", "haR"], ELBOWS = ["elL", "elR"], SHOULDERS = ["shL", "shR"], ARM = [0, 1].map(i => { const R = models.driver.J, k = "LR"[i]; return R["sh" + k].distanceTo(R["el" + k]) + R["el" + k].distanceTo(R["wr" + k]) + 0.07 * G.size; });
   const low = v(), basis = new THREE.Matrix4(), hy = v(), hz = v(), hx = v(), eye = v(), hold = v(); let ropeT = null;
   G.extra = t => {
     const dt = ropeT === null ? 0 : Math.max(0, Math.min(0.06, t - ropeT)); ropeT = t; low.set(0, -1, 0).applyQuaternion(G.getWorldQuaternion(_qw).invert());
@@ -408,13 +408,13 @@ function driver_() {
         // the shank lies along the pull, the claw goes down into the hide and the point comes back under it
         hy.copy(ha).sub(a).normalize(); hz.set(-a.x / 7, -1, 0).normalize(); hy.addScaledVector(hz, -0.16).normalize(); hz.addScaledVector(hy, -hz.dot(hy)).normalize(); hx.crossVectors(hy, hz); h.quaternion.setFromRotationMatrix(basis.makeBasis(hx, hy, hz));
         eye.copy(a).addScaledVector(hy, SHANK).addScaledVector(hz, -BEND - 0.02); h.position.copy(eye);
-        const n = eye.distanceTo(ha), straight = ease((J[SHOULDERS[i]].distanceTo(ha) / ARM[i] - 0.8) / 0.17) * (rig.lean ? 1 : 0.4); /* only a lean draws a rope tight */ rig.load[i] += (straight - rig.load[i]) * (dt ? 1 - Math.exp(-dt * 9) : 1); const q = rig.load[i];
-        r.update(dt, { hook: eye, hand: ha, len: n * (1.08 - 0.075 * q), load: q, down: low, wind: G.wind, floor: x => a.y * (x / a.x) * (x / a.x), t });
+        const n = eye.distanceTo(ha), straight = ease((J[SHOULDERS[i]].distanceTo(ha) / ARM[i] - 0.8) / 0.12), want = rig.pull === 0 ? 0.8 : straight * rig.pull; /* sat back against them, both are nearly tight; in a lean only the one that holds the rider */ rig.load[i] += (want - rig.load[i]) * (dt ? 1 - Math.exp(-dt * 9) : 1); const q = rig.load[i];
+        r.update(dt, { hook: eye, hand: ha, len: n * (1.08 - 0.11 * q), load: q, down: low, wind: G.wind, floor: x => Math.sqrt(Math.max(0, 49 - x * x)) - 7, t });
         return;
       }
       if (how === "cast") { eye.copy(ha).addScaledVector(rig.dir, rig.out); r.update(dt, { hook: eye, hand: ha, len: rig.out * 1.12, down: low, wind: G.wind, floor: () => -9, tail: 0.05, t }); }
       else r.update(dt, { hook: null, hand: hold, len: how === "loose" ? 1.5 : 0.3, down: low, wind: G.wind, floor: how === "loose" ? () => -9 : () => 0.03, tail: how === "loose" ? 0.095 : 0.008, clear: how === "loose" ? 0 : 0.46, still: how === "loose" ? 1 : 0.18, t });
-      r.at(0, eye); r.at(1, hy).sub(eye); if (how === "cast") hy.copy(rig.dir).negate(); if (hy.lengthSq() < 1e-8) hy.copy(low).negate(); hy.normalize(); if (how === "carry") hy.multiplyScalar(0.3).sub(low).normalize(); // a heavy hook hangs straight down hz.set(0, 0, 1).addScaledVector(hy, -hy.z); if (hz.lengthSq() < 0.05) hz.set(0, -1, 0).addScaledVector(hy, hy.y); hz.normalize(); hx.crossVectors(hy, hz);
+      r.at(0, eye); r.at(1, hy).sub(eye); if (how === "cast") hy.copy(rig.dir).negate(); if (hy.lengthSq() < 1e-8) hy.copy(low).negate(); hy.normalize(); if (how === "carry") hy.multiplyScalar(0.3).sub(low).normalize(); /* a heavy hook hangs straight down */ if (how === "cast") hz.set(0, -1, 0.1); else hz.set(0, 0, 1); hz.addScaledVector(hy, -hz.dot(hy)); /* thrown, it comes down point first */ if (hz.lengthSq() < 0.05) hz.set(0, -1, 0).addScaledVector(hy, hy.y); hz.normalize(); hx.crossVectors(hy, hz);
       h.position.copy(eye); h.quaternion.setFromRotationMatrix(basis.makeBasis(hx, hy, hz)); coils[i].position.copy(hold).add(hx.set(sgn * 0.01, 0.03, 0)); coils[i].quaternion.setFromUnitVectors(UP, hy.lerp(low.clone().negate(), 0.7).normalize());
     });
   };
@@ -454,7 +454,7 @@ function driver_() {
     const shake = (n, k) => { const j = 3 + BONES.indexOf(n) * 4; _qa.set(a[j], a[j + 1], a[j + 2], a[j + 3]).normalize().premultiply(euler(k * Math.sin(t * 31 + j), k * 0.6 * Math.sin(t * 23 + j), k * Math.sin(t * 27 + j * 2))); a[j] = _qa.x; a[j + 1] = _qa.y; a[j + 2] = _qa.z; a[j + 3] = _qa.w; };
     if (held > 0.9 || strain > 0) { const k = (held > 0.9 ? 0.006 : 0) + strain * 0.03; shake("chest", k); shake("head", k * 1.4); shake("thighL", k * 0.5); shake("thighR", k * 0.5); }
     a[1] -= press * 70; G.turns(a);
-    rig.how = "ride"; rig.belt = false; rig.lean = held > 0.5; th.visible = true; for (const c of G.userData.cloths) c.ground = false;
+    rig.how = "ride"; rig.belt = false; rig.pull = held > 0.5 ? 1 : held > 0 ? 0.4 : 0; th.visible = true; for (const c of G.userData.cloths) c.ground = false;
     const L = anchors[0].x >= anchors[1].x ? 0 : 1; rig.bite[0].copy(anchors[L]); rig.bite[1].copy(anchors[1 - L]); // his left hand has the left-hand hook
   };
   const _qa = new THREE.Quaternion();
@@ -481,11 +481,11 @@ function driver_() {
     { hip: [0, 0.6, -0.05], up: [0, 0.8, 0.55], fl: [0.14, 0, 0.3], fr: [-0.14, 0.02, -0.28], pl: 0.1, pr: 0.5, hl: [0.34, 0.62, -0.12], hr: [-0.34, 0.62, -0.12], aim: [0, -0.3, -1] },
     { hip: [0, 1.04, 0.05], up: [0, 1, 0.22], fl: [0.14, 0.36, 0.06], fr: [-0.12, 0.03, -0.42], pl: 0.6, pr: 1.1, hl: [0.3, 2.0, 0.0], hr: [-0.3, 2.0, 0.0], aim: [0, 0.7, -0.6] },
     { hip: [0, 1.08, 0], up: [0, 0.6, 0.8], fl: [0.16, 0.52, -0.6], fr: [-0.16, 0.7, -0.74], pl: 1.3, pr: 1.5, hl: [0.34, 1.65, 0.85], hr: [-0.34, 1.65, 0.85], aim: [0, -0.35, 1] },
-    { hip: [0, 0.62, -0.2], up: [0, 0.86, 0.5], fl: [0.26, 0, 0.12], fr: [-0.26, 0, -0.26], pl: 0, pr: 0.2, hl: [0.3, 0.72, 0.42], hr: [-0.3, 0.72, 0.42], aim: [0, -0.75, 0.65] }];
+    { hip: [0, 0.6, -0.3], up: [0, 0.98, 0.16], fl: [0.32, 0, 0.18], fr: [-0.32, 0, -0.02], pl: 0, pr: 0.1, hl: [0.27, 1.0, 0.3], hr: [-0.27, 1.0, 0.3], aim: [0, -0.26, 0.97] }];
   G.leap = k => {
     free("cast"); const x = clamp01(k) * (LEAP.length - 1), n = Math.min(LEAP.length - 2, Math.floor(x)), f = ease(x - n), a = LEAP[n], b = LEAP[n + 1], m = key => P3(a[key]).lerp(P3(b[key]), f), s = key => a[key] + (b[key] - a[key]) * f;
     G.move({ hip: m("hip"), up: m("up"), look: 0.75, feet: [{ p: m("fl"), q: euler(s("pl"), 0.1) }, { p: m("fr"), q: euler(s("pr"), -0.1) }], hands: [m("hl"), m("hr")], elbow: [v(1, -0.2, -0.4), v(-1, -0.2, -0.4)], knee: [v(0.25, 0, 1), v(-0.25, 0, 1)] });
-    rig.dir.copy(m("aim")).normalize(); rig.out = 0.35 + 1.5 * ease((k - 0.3) / 0.5); // swung up, then thrown ahead of him
+    rig.dir.copy(m("aim")).normalize(); rig.out = 0.35 + 2.3 * ease((k - 0.3) / 0.5); // swung up, then thrown ahead of him
     for (const c of G.userData.cloths) c.ground = k < 0.2;
   };
   G.rest();
