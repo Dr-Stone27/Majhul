@@ -47,6 +47,14 @@ export function height(x, y) {
 const BUMPS = 6, uBump = { value: Array.from({ length: BUMPS }, () => new THREE.Vector4(0, 0, 1, 0)) }, uBumps = { value: 0 }; let bumps = [];
 export function setBumps(list) { bumps = list.filter(b => Math.abs(b.h) > 0.01).slice(0, BUMPS); uBumps.value = bumps.length; bumps.forEach((b, i) => uBump.value[i].set(b.x, b.z, b.r, b.h)); }
 function bumpAt(x, y) { let q = 0; for (const b of bumps) { const k = 1 - ((x - b.x) ** 2 + (y - b.z) ** 2) / (b.r * b.r); if (k > 0) q += b.h * k * k; } return q; }
+// patches of spice: the same way, as many as can be seen at once
+export const SPICES = 12; const uSpice = { value: Array.from({ length: SPICES }, () => new THREE.Vector4(0, 0, 1, 0)) }, uSpices = { value: 0 };
+export function setSpice(list) { uSpices.value = Math.min(SPICES, list.length); for (let i = 0; i < uSpices.value; i++) uSpice.value[i].set(list[i].x, list[i].z, list[i].r * 1.25, list[i].left); }
+const GLSL_SPICE = `uniform vec4 uSpice[${SPICES}];uniform int uSpices;uniform vec3 cS;
+float spiceAt(vec2 p){float y=-1.;for(int i=0;i<${SPICES};i++){if(i>=uSpices)break;vec4 b=uSpice[i];vec2 d=p-b.xy;y=max(y,(1.-dot(d,d)/(b.z*b.z))-1.6*(1.-b.w));}return y;}
+vec3 spiced(vec3 col,vec2 wp,float rough,float near){float k=spiceAt(wp);if(k<-.6)return col;float s=smoothstep(-.05,.6,k+(rough-.5)*.8);vec2 g=floor(wp*7.);float h=fract(sin(dot(g,vec2(41.3,289.1)))*43758.5453);
+return mix(col,cS*(.8+.4*rough),s*.86)+vec3(1.,.55,.2)*step(.985,h)*s*near*.7;}
+`;
 const GLSL_BUMP = `
 uniform vec4 uBump[${BUMPS}];uniform int uBumps;
 float bump(vec2 p){float y=0.;for(int i=0;i<${BUMPS};i++){if(i>=uBumps)break;vec4 b=uBump[i];vec2 d=p-b.xy;float k=1.-dot(d,d)/(b.z*b.z);if(k>0.)y+=b.w*k*k;}return y;}
@@ -179,14 +187,14 @@ export function buildWorld(scene) {
     sky.renderOrder = 1; sky.material.transparent = true; sky.material.blending = THREE.NoBlending; for (const m of moons.children) m.renderOrder = 2;
   } else sky.onBeforeRender = renderer => swell.draw(renderer);
   sandMat.onBeforeCompile = !level.sand ? lightSand : s => {
-    Object.assign(s.uniforms, swell.uniforms, noises(), { uC, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f") });
+    Object.assign(s.uniforms, swell.uniforms, noises(), { uC, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f"), uSpice, uSpices, cS: C("#c4662c") });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + GLSL_SWELL + "varying vec3 vWP;uniform vec2 uC;")
       .replace("#include <begin_vertex>", `vec3 transformed=position;
         vec2 ax=modelMatrix[0].xz,az=modelMatrix[2].xz,rel=uC-modelMatrix[3].xz;vec2 dd=abs(position.xz-vec2(dot(rel,ax),dot(rel,az))/dot(ax,ax));
         transformed.xz-=fract(position.xz*.5)*2.*clamp((max(dd.x,dd.y)-${(CELLS * 0.36).toFixed(1)})/${(CELLS * 0.1).toFixed(1)},0.,1.);
         vec2 wxz=(modelMatrix*vec4(transformed,1.)).xz;
         transformed.y=H(wxz)+swellH(wxz,swellAt(wxz),1.-smoothstep(35.,95.,distance(wxz,uC)));vWP=vec3(wxz.x,transformed.y,wxz.y);`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_FULL + GLSL_SWELL + "varying vec3 vWP;uniform vec3 cA,cB,cLee,cHide;uniform vec2 uC;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + GLSL_FULL + GLSL_SWELL + GLSL_SPICE + "varying vec3 vWP;uniform vec3 cA,cB,cLee,cHide;uniform vec2 uC;")
       .replace("#include <color_fragment>", `
         vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);
         float e=max(.12,dist*.0018);float h0=H(wp);
@@ -234,6 +242,7 @@ export function buildWorld(scene) {
         // against the hide the sand takes its colour, so there is no line where one stops
         float j=smoothstep(.08,.85,join+(vn(wp/1.6)-.5)*.5*step(.01,join));
         col=mix(col,cHide,j*.12);
+        if(uSpices>0)col=spiced(col,wp,vn(wp/2.3),near);
         if(uBumps>0){float dip=bump(wp);col*=1.-.72*smoothstep(.5,11.,-dip);} // down in a pit there is less sky
         wn=normalize(wn);
         diffuseColor.rgb=col;
@@ -243,7 +252,7 @@ export function buildWorld(scene) {
   // The quick sand, for levels 1 and 2. The shape, the slope, the patches of colour and the slow bends in the ripples are worked out at the corners of
   // the mesh. That leaves each pixel the ripples themselves, the raised sand by the worm, and one shadow: three or four reads instead of 145.
   function lightSand(s) {
-    Object.assign(s.uniforms, swell.uniforms, land.uniforms, noises(), { uC, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f") });
+    Object.assign(s.uniforms, swell.uniforms, land.uniforms, noises(), { uC, cA: C("#bd8a5a"), cB: C("#d5b083"), cLee: C("#a9683c"), cHide: C("#85603f"), uSpice, uSpices, cS: C("#c4662c") });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\n" + GLSL_H + GLSL_SWELL + "varying vec3 vWP;varying vec2 vSl;varying vec4 vK;varying float vTorn;uniform vec2 uC;")
       .replace("#include <begin_vertex>", `vec3 transformed=position;
         vec2 ax=modelMatrix[0].xz,az=modelMatrix[2].xz,rel=uC-modelMatrix[3].xz;vec2 dd=abs(position.xz-vec2(dot(rel,ax),dot(rel,az))/dot(ax,ax));
@@ -254,7 +263,7 @@ export function buildWorld(scene) {
         vec4 sw=swellAt(wxz);vTorn=sw.g;
         transformed.y=h0+swellH(wxz,sw,1.-smoothstep(35.,95.,distance(wxz,uC)));vWP=vec3(wxz.x,transformed.y,wxz.y);
         vK=vec4(vn(wxz/47.)*.7+vn(wxz/9.)*.3,vn(wxz/6.5)*9.+vn(wxz/19.)*14.,vn(wxz/5.)*13.,mix(.28,1.15,smoothstep(.22,.68,vn(wxz/17.+3.)*.65+vn(wxz/5.3+8.)*.35)));`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(false) + "uniform sampler2D uSwN,uLand;uniform vec3 uWN,uLandAt;uniform float uSwOn;varying vec3 vWP;varying vec2 vSl;varying vec4 vK;varying float vTorn;uniform vec3 cA,cB,cLee,cHide;")
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\n" + glslColour(false) + GLSL_SPICE + "uniform sampler2D uSwN,uLand;uniform vec3 uWN,uLandAt;uniform float uSwOn;varying vec3 vWP;varying vec2 vSl;varying vec4 vK;varying float vTorn;uniform vec3 cA,cB,cLee,cHide;")
       .replace("#include <color_fragment>", `
         vec2 wp=vWP.xz;float dist=length(cameraPosition-vWP);
         vec2 la=(wp-uLandAt.xy)*uLandAt.z,sl=mix(vSl,texture2D(uLand,la+.5).rg+(uBumps>0?bumpS(wp):vec2(0.)),smoothstep(25.,70.,dist)*(1.-smoothstep(.44,.49,max(abs(la.x),abs(la.y)))));
@@ -284,6 +293,7 @@ export function buildWorld(scene) {
           col=mix(col,cB*.97,churn*.3);
         }
         col=mix(col,cHide,smoothstep(.08,.85,join+(nz.a-.5)*.5*step(.01,join))*.12);
+        if(uSpices>0)col=spiced(col,wp,nz.g,near);
         if(uBumps>0)col*=1.-.72*smoothstep(.5,11.,-bump(wp));
         wn=normalize(wn);
         diffuseColor.rgb=col;`)

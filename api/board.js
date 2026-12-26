@@ -8,12 +8,13 @@ const URL_ = () => process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST
 let store = async cmds => { const r = await fetch(URL_() + "/pipeline", { method: "POST", headers: { Authorization: "Bearer " + KEY(), "content-type": "application/json" }, body: JSON.stringify(cmds) }); if (!r.ok) throw Error("store " + r.status); return (await r.json()).map(x => { if (x.error) throw Error("store: " + x.error); return x.result; }); };
 let ready = () => !!(URL_() && KEY());
 
-const near = ride => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(ride || ""); if (!m) return false; const t = Date.UTC(+m[1], m[2] - 1, +m[3]); return Math.abs(Date.now() - 43200000 - t) < 1.6 * 86400000; }; // today, somewhere in the world
+const near = ride => { const m = /^(\d{4})-(\d\d)-(\d\d)(\.2)?$/.exec(ride || ""); if (!m) return false; const t = Date.UTC(+m[1], m[2] - 1, +m[3]); return Math.abs(Date.now() - 43200000 - t) < 1.6 * 86400000; }; // today, somewhere in the world
 const RUDE = /fuck|shit|cunt|nigg|fagg|rape|nazi|hitler|bitch|whore|slut|penis|vagina|porn/i;
 const clean = n => { const s = String(n || "").normalize("NFKC").replace(/[^\p{L}\p{M}\p{N} '.\-]/gu, "").replace(/\s+/g, " ").trim(), out = [...s].slice(0, 16).join("").trim(); return !out ? "" : RUDE.test(out.replace(/[^\p{L}\p{N}]/gu, "").replace(/0/g, "o").replace(/1/g, "i").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s")) ? "Rider" : out; };
 const whole = (x, a, b) => Number.isInteger(x) && x >= a && x <= b;
 // a time nobody could have ridden is turned away. This stops the lazy cheat, not a determined one
-const honest = b => typeof b.secs === "number" && b.secs >= 62 && b.secs < 1800 && whole(b.kept, 0, 3) && whole(b.tries, 1, 9999) && whole(b.falls, 0, 99) && Array.isArray(b.splits) && b.splits.length === 6 && b.splits.every((x, i) => typeof x === "number" && x - (b.splits[i - 1] ?? 0) >= 8) && b.secs >= b.splits[5] - 0.2;
+// .2 after the date: the longer rides, of seven stretches, on a board of their own
+const honest = b => { const long = b.ride.endsWith(".2"), n = long ? 7 : 6; return typeof b.secs === "number" && b.secs >= (long ? 84 : 62) && b.secs < 1800 && whole(b.kept, 0, 3) && whole(b.tries, 1, 9999) && whole(b.falls, 0, 99) && Array.isArray(b.splits) && b.splits.length === n && b.splits.every((x, i) => typeof x === "number" && x - (b.splits[i - 1] ?? 0) >= 8) && b.secs >= b.splits[n - 1] - 0.2; };
 
 async function read(ride, id) {
   const z = "majhul:times:" + ride, h = "majhul:riders:" + ride, [flat, total, rank, mine] = await store([["ZRANGE", z, 0, 9, "WITHSCORES"], ["ZCARD", z], ["ZRANK", z, id || "-"], ["ZSCORE", z, id || "-"]]);

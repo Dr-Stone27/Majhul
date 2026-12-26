@@ -95,7 +95,7 @@ const game = createGame({ scene, world, worm, ride, cam, stage, calm, params: ne
 let looking = null, seeLabel = "";
 function frame(dt) {
   T += dt; game.update(dt);
-  const can = game.canLook; if (can !== looking) { looking = can; if (can) document.body.dataset.look = ""; else delete document.body.dataset.look; const day = game.run?.mode === "day", f = document.body.classList.contains("fingers"), key = day + "/" + f; if (can && key !== seeLabel) { seeLabel = key; $("#b-see").replaceChildren("See again", ...(day ? [Object.assign(document.createElement("small"), { textContent: "+5 s" })] : []), ...(f ? [] : [Object.assign(document.createElement("kbd"), { textContent: "E" })])); } }
+  const can = game.canLook; if (can !== looking) { looking = can; if (can) document.body.dataset.look = ""; else delete document.body.dataset.look; const day = game.run?.mode === "day", f = document.body.classList.contains("fingers"), key = day + "/" + f; if (can && key !== seeLabel) { seeLabel = key; $("#b-see").replaceChildren("Look again", ...(day ? [Object.assign(document.createElement("small"), { textContent: "+5 s" })] : []), ...(f ? [] : [Object.assign(document.createElement("kbd"), { textContent: "E" })])); } }
   const live = !game.paused; ride.shut = game.state === "title"; // the raw plate stays closed on the title
   if (ride.shut) { worm.still.x = 1; worm.still.y += dt * 0.5; if (!sunSet) { const h = ride.head + Math.PI - SUNAT[0]; world.lowSun(sunDir.set(Math.sin(h), Math.tan(SUNAT[1]), Math.cos(h))); sunSet = true; } } // low, a little right of the rider, seen from the front
   else { if (sunSet) { world.lowSun(null); sunSet = false; } if (!mix) worm.still.x = 0; }

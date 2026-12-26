@@ -86,7 +86,7 @@ export class Ride {
   on(name, fn) { (this.handlers[name] ||= []).push(fn); return this; }
   emit(name, data = {}) { for (const f of this.handlers[name] || []) f(data); this.onsound?.(name, data); }
   reset({ x = 0, z = 0, head = Math.atan2(WIND.x, WIND.y) + 1.15, crew = [true, true, true], raiders = 4, glance = true, keepDust = false } = {}) {
-    this.glances = glance; this.breath = 1; this.surging = 0;
+    this.glances = glance; this.breath = 1; this.surging = 0; this.fed = 0;
     this.head = this.course = head; this.chain.place(x, z, head, V);
     this.alive = [0, 1, 2].map(i => crew[i] !== false);
     Object.assign(this, { t: 0, dist: 0, speed: V, open: 0.4, held: 0, depth: 0, danger: 0, quality: 0, dir: 1, yaw: 0, hook: 0, hookIn: 0, over: 0, thrown: 0, asked: 0, askedT: 9, flip: 0, turnT: 0, msg: "straight", msgT: 0, lost: null, wasDrift: false, needUp: false, lineOver: false, inSweet: false,
@@ -101,6 +101,11 @@ export class Ride {
     this.say("shout", 0.6); this.emit("shout");
     if (this.surges && this.breath >= 1 && !this.wasDrift && !this.flip && !this.bracing) { this.breath = 0; this.surging = TUNE.surgeT; this.boost = Math.max(this.boost, TUNE.surge); this.boostT = Math.max(this.boostT, TUNE.surgeT); this.wallow = 0; this.emit("surge"); } } // in a timed ride a shout on the straight makes the worm run. Before a bend (bracing) it only tells your people to hold on
   say(m, t = 2.4) { this.msg = m; this.msgT = t; }
+  // breath given back, for spice or for having gone the right way. `push`: a little speed with it, and a run that is going on goes on longer
+  feed(k, push = 0) {
+    if (!this.surges) return; const was = this.breath; this.breath = Math.min(1, was + k); if (was < 1 && this.breath >= 1) this.emit("ready"); if (!push) return;
+    if (this.surging > 0) { this.surging = Math.min(TUNE.surgeT, this.surging + push); this.boostT = Math.max(this.boostT, this.surging); } else if (this.wasDrift) this.fed = push * 2; else if (!this.over) { this.boost = Math.max(this.boost, TUNE.surge); this.boostT = Math.max(this.boostT, push * 2); }
+  }
 
   // raiders haul themselves up off the tail
   #spare() { return this.pool.find(p => p.state === "gone") || this.addRaider(); }
@@ -144,9 +149,9 @@ export class Ride {
     let sd = 38, ax = 0, az = 0; for (const o of this.avoid) { const ex = this.X[0] - o.x, ez = this.Z[0] - o.z, e = Math.max(4, Math.hypot(ex, ez)); if (e < 50) { ax += ex / e ** 4; az += ez / e ** 4; } sd = Math.min(sd, e); }
     if (sd < 38) { const a = turn(Math.atan2(ax, az) - this.head); if (Math.abs(a) < 2.4 || !this.shy) this.shy = Math.sign(a) || 1; this.head += Math.min(1, Math.abs(a)) * this.shy * (1 - sd / 38) * 3.6 * dt; } else this.shy = 0; // his worm will not cross the captured one
     // speed: a drift scrubs a little, a good release pays it back with interest
-    this.over = Math.max(0, this.over - dt); this.shake = Math.max(0, this.shake - dt * 1.4); this.boostT = Math.max(0, this.boostT - dt); this.wallow = Math.max(0, this.wallow - dt); this.surging = this.boost > 0 ? Math.max(0, this.surging - dt) : 0; if (!this.surging) this.breath = Math.min(1, this.breath + dt / T.breath);
+    this.over = Math.max(0, this.over - dt); this.shake = Math.max(0, this.shake - dt * 1.4); this.boostT = Math.max(0, this.boostT - dt); this.wallow = Math.max(0, this.wallow - dt); this.fed = Math.max(0, this.fed - dt); this.surging = this.boost > 0 ? Math.max(0, this.surging - dt) : 0; if (!this.surging) this.breath = Math.min(1, this.breath + dt / T.breath);
     if (!this.boostT) this.boost = Math.max(0, this.boost - dt * 0.55);
-    const want = this.over ? V * 0.45 : drift ? V * (0.96 - 0.12 * d) : this.wallow ? V * 0.74 : V * (1 + T.boost * this.boost);
+    const want = this.over ? V * 0.45 : drift ? V * (0.96 - 0.12 * d) * (this.fed > 0 ? 1.34 : 1) : this.wallow ? V * 0.74 : V * (1 + T.boost * this.boost);
     this.speed = toward(this.speed, want, this.boost > 0 && !drift ? 7 : this.over ? 3 : 0.9, dt); this.dist += this.speed * dt;
     this.open = toward(this.open, this.shut ? 0.04 : drift ? 0.6 + 0.35 * d : this.glanceT > 0 ? 0.06 : 0.55, 6, dt);
     const wob = this.wallow ? Math.sin(this.t * 7) * 0.1 * this.wallow : 0;
@@ -393,8 +398,8 @@ export class Ride {
     const hx = Math.sin(face), hz = Math.cos(face), bx = hz, bz = -hx; // b is his left
     const blend = (a, b, c) => (a + (b - a) * near) * (1 - far) + c * far;
     const th = ease(this.threat) * (1 - far);
-    const back = th * 8 - gl * 1.6 + blend(7.2 + B * 2.5, 6.2, 25) * (1 + narrow * 0.5), off = blend(0, 0.35, -9) * w - gl * 1.6, lift = th * 3.5 + gl * 0.7 + blend(2.9 - B * 0.6, 0.7, 9);
-    const ahead = blend(16, 0, 2), across = blend(0, 0.62, -2) * w, look = blend(1.35 - B * 0.15, 1.0, 0.5);
+    const back = th * 8 - gl * 1.6 + blend(7.2 + B * 2.5, 6.2, this.steals ? 15 : 25) * (1 + narrow * 0.5), tight = this.steals, off = blend(0, 0.35, tight ? -2 : -8) * w - gl * 1.6, lift = th * 3.5 + gl * 0.7 + blend(2.9 - B * 0.6, 0.7, tight ? 6 : 9); // with a way to choose just ahead, the wide shot stays behind him and looks where the worm points
+    const ahead = blend(16, 0, tight ? 16 : 2), across = blend(0, 0.62, tight ? -2 : -5) * w, look = blend(1.35 - B * 0.15, 1.0, 0.5);
     // the driver himself is not in the camera while he is off the worm
     const at = this.over > 0 ? this.#spot() : (this.anchor ||= v3()).copy(d.position);
     let tx = at.x - hx * back + bx * off, tz = at.z - hz * back + bz * off, ty = at.y + lift;

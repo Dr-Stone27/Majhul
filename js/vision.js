@@ -5,14 +5,16 @@ import * as THREE from "three";
 import { height, setBumps } from "./world.js";
 import * as Props from "./props.js";
 import { Chain } from "./ride.js";
-import { GAP, LEN, ROOM, startOf, on as onWay, near as nearWay, rocks, homes, frames, block as solidIn, inMiddle } from "./course.js";
+import { createSpice } from "./spice.js";
+import { GAP, LEN, ROOM, startsOf, on as onWay, near as nearWay, rocks, homes, frames, quickest, block as solidIn, inMiddle } from "./course.js";
 const v = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), clamp = (x, a, b) => Math.min(b, Math.max(a, x)), ease = k => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), toward = (a, b, r, dt) => a + (b - a) * Math.min(1, r * dt);
 export const SPEED = { hand: 1.5, run: 100, white: 0.3 };
-const SEATS = [[34, -0.2], [35, 0.24], [43, -0.16]], SPLIT = 40, DROP = 62, ABOARD = 56; // where the three sit; metres in when a way is chosen; how far off a thing starts to fall; how far in raiders jump on
+const SEATS = [[34, -0.2], [35, 0.24], [43, -0.16]], SPLIT = 40, LATE = 6, DROP = 62, ABOARD = 56; // where the three sit; metres in when a way is chosen; how far off a thing starts to fall; how far in raiders jump on
 
 export function createSight({ scene, world, ride, second, bodyOf, rock, stone, things, hit, raider, crew }) {
-  const ghost = new Chain(185); let S = null; const F = { p: v(), t: v(), u: v(), b: v() }, eye = v(), look = v(), at = v();
+  const spice = createSpice(scene, world), ghost = new Chain(185); let S = null; const F = { p: v(), t: v(), u: v(), b: v() }, eye = v(), look = v(), at = v();
+  const startOf = i => S.starts[i], gapOf = i => S.list[i].gap || GAP; // open sand before a stretch
   const spot = (s, x) => ({ x: S.x + S.dx * s - S.dz * x, z: S.z + S.dz * s + S.dx * x }); // s metres along the ride, x metres to the right
   const where = () => { const dx = ride.X[0] - S.x, dz = ride.Z[0] - S.z; return { s: dx * S.dx + dz * S.dz, x: -dx * S.dz + dz * S.dx }; };
   const on = (i, way, u) => onWay(S.list[i].g, way, u), near = (i, way, s, x) => nearWay(S.list[i].g, way, s, x), G = i => S.list[i].g; // every stretch has its own shape
@@ -21,8 +23,10 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
 
   // ---------- the places ----------
   function build(list) {
-    S = { list, n: list.length, x: ride.X[0], z: ride.Z[0], dx: Math.sin(ride.head), dz: Math.cos(ride.head), head: ride.head, phase: "ride", t: 0, cur: 0, way: null, asked: 0, sets: [], ghostly: 0, todo: [], splits: [] };
-    list.forEach((t, i) => { S.sets.push({ stand: [], fall: [], stones: [], rolls: [], pits: [], waves: [], ran: {} });
+    S = { list, starts: startsOf(list), n: list.length, x: ride.X[0], z: ride.Z[0], dx: Math.sin(ride.head), dz: Math.cos(ride.head), head: ride.head, phase: "ride", t: 0, cur: 0, way: null, asked: 0, sets: [], ghostly: 0, todo: [], splits: [] };
+    S.spice = list.flatMap((t, i) => (t.spice || []).map(p => ({ i, way: p.way, r: 7.5, left: 1, gone: 0, ...(p.way ? place(i, p.way, p.u, p.lat) : spot(startOf(i) + p.s, p.x)), s: startOf(i) + (p.way ? on(i, p.way, p.u).s : p.s) })));
+    S.rows = list.map((t, i) => t.run ? S.spice.filter(p => p.i === i && !p.way) : null); S.lone = list.map((t, i) => (t.lone || []).map(r => ({ s: startOf(i) + r.s, x: r.x, r: r.r * 0.86 })));
+    list.forEach((t, i) => { for (const r of t.lone || []) S.todo.push([i, { ...r, plain: true }]); S.sets.push({ stand: [], fall: [], stones: [], rolls: [], pits: [], waves: [], ran: {} });
       if (t.land === "town") S.todo.push([i, "town"], [i, "towers"], [i, "posts"]); else if (t.land === "wreck") S.todo.push([i, "ship"], [i, "ribs"], ...rocks(t).filter(r => !inMiddle(t.g, r)).map(r => [i, { ...r, h: 9 + r.h * 0.17 }]));
       else S.todo.push(...rocks(t).map(r => [i, r]), [i, "long"], [i, "short"]); });
     make(list[0].land === "rocks" ? 26 : 99, 0); // the first stretch now, the rest a few at a time while his hand goes up
@@ -32,7 +36,7 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
   function make(k, only) {
     while (k-- > 0 && S.todo.length) {
       if (only !== undefined && S.todo[0][0] > only) return; const [i, r] = S.todo.shift(), set = S.sets[i], t = S.list[i], mid = spot(startOf(i) + LEN / 2, 0);
-      if (r.s !== undefined) { const p = spot(startOf(i) + r.s, t.side * r.x); set.stand.push(rock(p.x, p.z, r.r, r.h, r.seed)); }
+      if (r.s !== undefined) { const p = spot(startOf(i) + r.s, (r.plain ? 1 : t.side) * r.x); set.stand.push(rock(p.x, p.z, r.r, r.h, r.seed)); }
       else if (r === "town") { const h = homes(t).sort((a, b) => b.s - a.s), g = Props.town(h.map(h => ({ ...h, ...spot(startOf(i) + h.s, t.side * h.x), turn: S.head + h.turn }))); g.userData.at = mid; set.town = { g, h, i }; things.add(g); set.stand.push(g); solid(i, solidIn(t), g); }
       else if (r === "ship") { const m = solidIn(t).filter(p => inMiddle(t.g, p)), x = m.reduce((n, p) => Math.max(n, p.r) === p.r ? p.x : n, 0), p = spot(startOf(i) + LEN / 2, t.side * m.reduce((n, q) => n + q.x * q.r, 0) / m.reduce((n, q) => n + q.r, 0)), g = Props.wreck(); g.position.set(p.x, height(p.x, p.z), p.z); g.rotation.y = S.head; things.add(g); set.stand.push(g); solid(i, m, g); }
       else if (r === "ribs") { const g = Props.ribs(frames(t).map(f => { const p = place(i, "short", f.u, f.q * (ROOM + 3.5)), h = S.head - t.side * on(i, "short", f.u).h; return { ...p, turn: h + (f.q * t.side > 0 ? 0 : Math.PI), size: f.size, sink: f.sink }; })); g.userData.at = mid; things.add(g); set.stand.push(g); }
@@ -96,7 +100,7 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
   // the houses behind whoever is looking are let go, row by row
   function thin() { for (const set of S.sets) if (set.town?.g.visible) { const { g, h, i } = set.town, from = (S.phase === "run" ? S.at === i ? on(i, S.list[i].show, S.u).s : -1e9 : where().s - startOf(i)) - 92; let n = h.length; while (n && h[n - 1].s < from) n--; g.userData.keep(n); } }
   // the one before goes once it is well behind you
-  function show() { const seen = S.phase === "run" ? S.at : -1, past = S.cur < S.n && where().s > startOf(S.cur) - GAP + 45; S.sets.forEach((set, i) => { const yes = seen >= 0 ? i === seen || i === seen + 1 : i >= S.cur - (past ? 0 : 1) && i <= S.cur + 1; if (set.yes === yes && set.count === set.stand.length) return; set.yes = yes; set.count = set.stand.length; for (const o of set.stand) o.visible = yes; for (const o of set.fall) o.visible = yes; }); }
+  function show() { const seen = S.phase === "run" ? S.at : -1, past = S.cur < S.n && where().s > startOf(S.cur) - gapOf(S.cur) + 45; S.sets.forEach((set, i) => { const yes = seen >= 0 ? i === seen || i === seen + 1 : i >= S.cur - (past ? 0 : 1) && i <= S.cur + 1; if (set.yes === yes && set.count === set.stand.length) return; set.yes = yes; set.count = set.stand.length; for (const o of set.stand) o.visible = yes; for (const o of set.fall) o.visible = yes; }); }
 
   // ---------- the worm in the vision, and who is on it ----------
   const cast = new THREE.Group(); scene.add(cast); cast.visible = false; let mates = null, thieves = null;
@@ -134,7 +138,7 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
   function over() { first(false); phase("white"); }
   const busy = () => !!S && S.phase !== "ride";
   function step(dt) {
-    if (!S) return; S.t += dt; make(3); moveThings(dt); show(); thin();
+    if (!S) return; S.t += dt; make(3); moveThings(dt); show(); thin(); sprinkle(dt);
     if (S.phase === "hand") { if (S.t > SPEED.hand) { flash(); glimpse(S.a); S.t = 0; document.body.dataset.sight = "run"; } }
     else if (S.phase === "run") look1(dt);
     else if (S.phase === "white" && S.t > SPEED.white) { putBack(); phase("ride"); hit("sightEnd"); }
@@ -147,15 +151,22 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
     if (!S || S.phase !== "ride") return; if (S.cur >= S.n) { ride.lane = null; return; }
     const i = S.cur, t = S.list[i], { BEND } = t.g, slack = ride.surging > 0 || ride.boost > 0.5 && ride.breath < 1 ? 0.3 : 1, // running, it hardly turns: across a way there is no time to change sides
       w = where(), s = w.s - startOf(i), x = w.x * t.side, out = outHead() * t.side, drifting = ride.wasDrift, ask = Math.abs(steer) > 0.3 ? Math.sign(steer) * t.side : 0;
-    if (ask && s > -95 && !drifting) S.asked = ask; ride.nimble = 0.46; ride.lane = null; ride.bracing = false; ride.narrows = s > -20 && s < LEN;
+    // what the hands say close to the block chooses the way. A tap out on the open sand is only steering, and a choice fades once the hands are off
+    if (ask && s > -62 && s < LATE && !drifting) { S.asked = ask; S.askT = 0; } else if (!ask && S.asked && s < LATE && (S.askT += dt) > 0.7) S.asked = 0; ride.nimble = 0.46; ride.lane = null; ride.bracing = false; ride.narrows = s > -20 && s < LEN;
     const turn = (want, rate, most) => { ride.head -= clamp(wrap(want - out) * rate, -most, most) * dt * t.side; };
+    // to a heading, without a fight: once the worm points further round than it can go, the hand stops adding to it and it eases back
+    const settle = (want, rate, most, back = 0.55) => { if (ask && wrap(want - out) * ask < 0) { ride.nimble = 0.04; most = Math.min(most, back); } turn(want, rate, most); }; // back: how fast it may ease back. Between rocks there is less room for it
     if (s < SPLIT && !S.way) {
-      if (s < -70) { // open sand: held to one side it settles, instead of swinging off across the desert
-        const q = Math.sign(x) || 1, edge = clamp((44 - Math.abs(x)) / 32, -0.6, drifting ? 1.15 : 0.7); if (out * q > edge) turn(edge * q, 4, 1.5); else if (!ask && !drifting) turn(clamp(-x / 70, -0.35, 0.35), 0.8, 0.4); return;
+      if (s < -70) { if (t.gap) ride.nimble = 0.72; // with spice to ride for, it answers the hand sooner out here
+        // open sand: held to one side it settles, instead of swinging off across the desert
+        const q = Math.sign(x) || 1, edge = clamp((44 - Math.abs(x)) / 32, -0.6, drifting ? 1.15 : 0.7); if (out * q > edge) turn(edge * q, 4, 1.5); else if (!ask && !drifting) { // hands off, it keeps to the middle and goes round a lone rock on the nearer side
+          let to = 0; for (const r of S.lone[i]) { const d = r.s - w.s; if (d > -12 && d < 105) { const clear = r.r + 15; if (Math.abs(w.x - r.x) < clear + 6 || Math.abs(r.x) < clear) to = (r.x + (w.x >= r.x ? clear : -clear)) * t.side; break; } }
+          turn(clamp((to - x) / (to ? 34 : 70), -0.5, 0.5), to ? 1.6 : 0.8, to ? 0.7 : 0.4); } return;
       }
-      if (drifting) return; const way = S.asked ? (S.asked > 0 ? "long" : "short") : s > -40 ? (x + Math.tan(clamp(out, -1, 1)) * (SPLIT - s) > 1 ? "long" : "short") : null;
+      if (drifting) return; const points = x + Math.tan(clamp(out, -1, 1)) * (SPLIT - s) > 1 ? "long" : "short"; if (s < LATE) S.lean = null; else S.lean ||= S.asked ? (S.asked > 0 ? "long" : "short") : points; // too late to change sides now
+      const way = S.lean || (S.asked ? (S.asked > 0 ? "long" : "short") : s > -40 ? points : null);
       if (!way) { if (Math.abs(x) > 12) turn(clamp(-x / 60, -0.3, 0.3), 1, 0.5); return; }
-      const p = on(i, way, Math.max(0, s) + 36); turn(Math.atan2(p.x - x, Math.max(16, p.s - s)), 2.6, 1.15); return;
+      const p = on(i, way, Math.max(0, s) + 36); settle(Math.atan2(p.x - x, Math.max(16, p.s - s)), 2.6, S.asked ? 1.15 : 0.8); return;
     }
     if (!S.way) return; const way = S.way, g = near(i, way, s, x); S.lat = g.lat; S.along = g.u; ride.bracing = way === "long" && g.u > BEND[0] - 80 && g.u < BEND[1] - 20;
     if (way === "long" && g.u > BEND[0] - 40 && g.u < BEND[1] + 14) { // the bend: a drift lies along it, plain steering is too wide
@@ -163,7 +174,18 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
     }
     if (drifting) return; const ahead = on(i, way, g.u + 26), wide = way === "short" ? 9.5 : 8; let want = Math.atan2(ahead.x - on(i, way, g.u).x, ahead.s - on(i, way, g.u).s);
     const soon = way === "short" ? g.lat + Math.sin(wrap(out - on(i, way, g.u).h)) * ride.speed * 0.4 : g.lat, over = Math.abs(soon) - wide; // on the narrow way it looks a moment ahead: with the stick held right over it settles beside the rock, not in it
-    if (over > 0) turn(want - Math.sign(soon) * Math.min(0.5, over / 14), 3, 1.1); else if (!ask) turn(want - (way === "long" ? g.lat / 60 : 0), 2.4, 0.9); else turn(want + ask * 0.3 * (0.25 + 0.75 * slack), 3.4 * (0.4 + 0.6 * slack), 1.3); // pressed to one side it goes across to that side, however the way itself is turning
+    if (ask * g.lat < -1) turn(want + ask * Math.max(0.52 * (0.25 + 0.75 * slack), Math.min(0.5, over / 14)), 3.4 * (0.4 + 0.6 * slack), 1.3); // going across to the other side: all of it is the hand
+    else if (over > 0) settle(want - Math.sign(soon) * Math.min(0.5, over / 14), 3, 1.1, 0.8); else if (!ask) turn(want - (way === "long" ? g.lat / 60 : 0), 2.4, 0.9); else settle(want + ask * 0.5 * (0.25 + 0.75 * slack) * (1 - clamp((ask * soon - wide + 3) / 3, 0, 1)), 3.4 * (0.4 + 0.6 * slack), 1.3, 0.8); // pressed to one side it goes across to that side, however the way itself is turning
+  }
+  // the worm's mouth goes through a patch of spice: it is eaten. Says how many were taken this moment
+  function taste() {
+    if (!S || S.phase !== "ride") return 0; let n = 0; const x = ride.X[0], z = ride.Z[0]; for (const p of S.spice) if (!p.gone && (p.x - x) ** 2 + (p.z - z) ** 2 < 56) { p.gone = 0.001; n++; } return n;
+  }
+  const row = () => { const l = S?.rows[S.cur]; if (!l || l.told || !l.every(p => p.gone)) return false; return l.told = true; }; // all of it on a long run, once
+  const ahead = () => { if (!S || S.phase !== "ride") return 1e9; const s = where().s; let d = 1e9; for (const p of S.spice) if (!p.gone && !p.way && p.s > s) d = Math.min(d, p.s - s); return d; }; // how far to the next patch on open sand
+  const near_ = () => !S || S.cur >= S.n || gapOf(S.cur) < 200 || where().s > startOf(S.cur) - 122; // a long run is over, and it is time to look again
+  function sprinkle(dt) {
+    if (!S) return spice.update(null, dt); if (S.phase === "run") { const p = place(S.at, S.list[S.at].show, S.u - 40); spice.update(S.spice, dt, { ...p, dx: S.dx, dz: S.dz }); } else spice.update(S.spice, dt, { x: ride.X[0], z: ride.Z[0], dx: S.dx, dz: S.dz });
   }
   // Past the last wall the desert is open again, and swinging wide there is no fall.
   // What the ride comes to. Says "fell", "left", "passed" (one more stretch) or "done"
@@ -187,8 +209,10 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
     if (S.way === "long" && u > BEND[0] - 30 && u < BEND[1] + 20) return S.drifted > 0.5 ? "crash" : "wide"; return "stone";
   }
   // back on the sand before the stretch you fell in
-  function again() { putBack(true); S.way = null; S.asked = 0; S.drifted = 0; const p = spot(startOf(S.cur) - 92, 0); return { x: p.x, z: p.z, head: S.head }; }
-  const open = () => !!S && S.phase === "ride" && S.cur < S.n && !S.way && where().s - startOf(S.cur) < -14 && !ride.wasDrift; // out on open sand, where he can look again
+  function again() { putBack(true); S.way = null; S.asked = 0; S.drifted = 0; const w = where(); let s = startOf(S.cur) - 92, x0 = 0;
+    if (gapOf(S.cur) > 200 && w.s < s - 16) { s = Math.max(startOf(S.cur) - gapOf(S.cur) + 4, w.s - 74); const r = S.lone[S.cur].find(r => r.s > s - 8 && r.s < s + 110); if (r) x0 = r.x + (r.x > 0 ? -1 : 1) * (r.r + 15); } // on a long run: a little way back, with a clear line past the next rock
+    const p = spot(s, x0); return { x: p.x, z: p.z, head: S.head }; }
+  const open = () => !!S && S.phase === "ride" && S.cur < S.n && !S.way && near_() && where().s - startOf(S.cur) < -14 && !ride.wasDrift; // out on open sand, where he can look again
 
   // ---------- the camera ----------
   function camera(cam, dt) {
@@ -208,7 +232,7 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
     const at = (o, d) => { o.position.set(x + d, height(x + d, z), z); things.add(o); }; at(Props.piece("tower"), 24); things.add(Props.town([0, 1, 2, 3].map(kind => ({ x: x + 40, z: z + kind * 12, turn: 0, kind })))); at(Props.wreck(), 60); things.add(Props.ribs([{ x: x + 30, z: z + 9, turn: 0 }])); } // drawn once before play, so the first vision doesn't stop for it
   // the ride goes on without him: what stands is left behind for the game to clear away
   function leave() { if (!S) return; if (S.phase === "run") first(false); for (let k = ride.obstacles.length - 1; k >= 0; k--) if (ride.obstacles[k].mine !== undefined) ride.obstacles.splice(k, 1); for (const o of things.children) { o.visible = true; o.userData.keep?.(o.userData.blocks && S.sets.find(q => q.town?.g === o)?.town.h.length || 0); } clear(); }
-  function clear() { setBumps([]); ride.nimble = 0; ride.lane = null; ride.bracing = false; ride.narrows = false; ride.steals = false; if (S) { if (S.phase === "run") first(false); S = null; } cast.visible = false; document.body.dataset.sight = ""; }
-  return { warm, leave, build, begin, step, help, busy, ridden, why, again, open, camera, clear, skip, drawFolk, people, where: () => S && where(), get now() { return S; }, ghost, get shows() { return !!S && S.phase === "run"; }, get hand() { return !S ? 0 : S.phase === "hand" ? ease(S.t / 0.8) : S.phase === "run" ? 1 : 0; },
+  function clear() { setBumps([]); spice.update(null, 0); ride.nimble = 0; ride.lane = null; ride.bracing = false; ride.narrows = false; ride.steals = false; if (S) { if (S.phase === "run") first(false); S = null; } cast.visible = false; document.body.dataset.sight = ""; }
+  return { warm, leave, taste, row, ahead, near: near_, build, begin, step, help, busy, ridden, why, again, open, camera, clear, skip, drawFolk, people, where: () => S && where(), get now() { return S; }, ghost, get spice() { if (!S) return { got: 0, of: 0 }; let got = 0; for (const p of S.spice) if (p.gone) got++; return { got, of: S.spice.filter(p => !p.way || p.way === quickest(S.list[p.i])).length }; }, get shows() { return !!S && S.phase === "run"; }, get hand() { return !S ? 0 : S.phase === "hand" ? ease(S.t / 0.8) : S.phase === "run" ? 1 : 0; },
     get knots() { return S.list.slice(1).map((_, i) => +((startOf(i + 1) + 60) / (startOf(S.n - 1) + LEN + 60)).toFixed(3)); }, get done() { if (!S) return 0; const w = where(); return clamp((w.s + 60) / (startOf(S.n - 1) + LEN + 60), 0, 1); }, get guide() { return S && S.phase === "ride" && S.way === "long" ? { u: S.along || 0, drifted: S.drifted > 1, bend: G(S.cur).BEND, side: -S.list[S.cur].side } : null; } };
 }

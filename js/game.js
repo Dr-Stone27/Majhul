@@ -8,7 +8,7 @@ import * as Props from "./props.js";
 import { Sound } from "./sound.js";
 import { level } from "./level.js";
 import { createSight } from "./vision.js";
-import { plan, story, far, LOOKS } from "./course.js";
+import { plan, story, far, quickest, LOOKS } from "./course.js";
 import { readBoard, sendTime } from "./board.js";
 import { count, opened, smooth, leaving } from "./count.js";
 import { RIDES } from "./rides.js";
@@ -137,17 +137,17 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   const LATE = 5, HARD = 5; // seconds another look or a lost person costs
   let run = null; // the ride he sees in that is going on now: the one in the story, or a timed one
   const clock = s => { s = Math.max(0, Math.round(s * 10) / 10); return Math.floor(s / 60) + ":" + (s % 60).toFixed(1).padStart(4, "0"); };
-  const day = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-"); };
-  const dealt = () => Array.from({ length: 5 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(Math.random() * 31)]).join(""); // the words a ride is made from
+  const day = () => { const d = new Date(), w = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-"); return w < "2026-12-27" ? w : w + ".2"; }; // .2: the longer rides, with a board of their own
+  const dealt = () => Array.from({ length: 6 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[Math.floor(Math.random() * 31)]).join(""); // the words a ride is made from
   const store = { get: k => { try { return JSON.parse(localStorage.getItem(KEY + k)); } catch { return null; } }, set: (k, x) => { try { localStorage.setItem(KEY + k, JSON.stringify(x)); } catch {} } };
   const timesOf = words => store.get("-r-" + words) || { tries: 0, best: [] };
   function putTimes(words, x) { const had = (store.get("-rides") || []).filter(w => w !== words); had.push(words); while (had.length > 12) try { localStorage.removeItem(KEY + "-r-" + had.shift()); } catch { break; } store.set("-rides", had); store.set("-r-" + words, x); }
   // somebody's link: their ride, and the time to beat
-  const race = (() => { const w = params.get("race") || "", t = +params.get("beat") / 10; return /^(\d{4}-\d\d-\d\d|[a-z0-9]{5})$/.test(w) ? { words: w, secs: t > 30 && t < 1800 ? t : 0, by: (params.get("by") || "").replace(/[^\p{L}\p{M}\p{N} '.\-]/gu, "").trim().slice(0, 16) || "Another rider" } : null; })();
+  const race = (() => { const w = params.get("race") || "", t = +params.get("beat") / 10; return /^(\d{4}-\d\d-\d\d(\.2)?|[a-z0-9]{5,6})$/.test(w) ? { words: w, secs: t > 30 && t < 1800 ? t : 0, by: (params.get("by") || "").replace(/[^\p{L}\p{M}\p{N} '.\-]/gu, "").trim().slice(0, 16) || "Another rider" } : null; })();
   // the times to beat, from how far the quickest ways are. At a plain pace, with nothing wasted, it takes `par`; gold needs the worm to run
-  const marks = list => { const par = far(list) / 26; return { gold: Math.round(par * 0.93), silver: Math.round(par * 1.06), bronze: Math.round(par * 1.3) }; };
+  const marks = list => { const par = far(list) / 26, [g, s, b] = list[0].spice ? [0.85, 0.96, 1.2] : [0.93, 1.06, 1.3]; return { gold: Math.round(par * g), silver: Math.round(par * s), bronze: Math.round(par * b) }; }; // with spice on the way a good rider is a lot faster
   const knows = () => new Set(store.get("-met") || []), meet = what => { const m = knows(); if (what && !m.has(what)) { m.add(what); store.set("-met", [...m]); } }; // what this player has been told about already
-  const fresh = (mode, list, more) => ({ mode, list, t: 0, cost: 0, looks: 1, falls: 0, bent: 0, splits: [], first: !knows().size, over: false, closing: false, seen: false, saw: -1, new: new Set(["open", "clear", "closed", "raiders", "half", "weave", "toll", "roll", "bend", "surge"].filter(k => !knows().has(k))), ...more });
+  const fresh = (mode, list, more) => ({ mode, list, t: 0, cost: 0, looks: 1, falls: 0, bent: 0, splits: [], first: !knows().size, over: false, closing: false, seen: false, saw: -1, new: new Set(["open", "clear", "closed", "raiders", "half", "weave", "toll", "roll", "bend", "surge", "spice", "rightway"].filter(k => !knows().has(k))), ...more });
   // what is counted: which ride, which part of it, how long. js/count.js says what never is
   const rideOf = () => G.n === DAY ? run ? run.words === day() ? "today" : race?.words === run.words ? "friend" : "new" : "today" : `${G.n + 1} ${RIDE_NAMES[G.n]}`, partOf = () => sight.now && run ? run.from + sight.now.cur + 1 : G.i + 1;
   const setting = (again = false) => { Object.assign(G, { rode: 0, falls: 0, runs: 0 }); smooth(true); count("ride started", { ride: rideOf(), part: partOf(), again, ...(G.n === DAY && run ? { tries: run.past.tries + 1 } : {}) }); };
@@ -173,33 +173,33 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     if (run.mode !== "story") return; const i = sight.now.cur; run.same = run.stuck === i ? run.same + 1 : 1; run.stuck = i; // the story never holds anybody up for good:
     if (run.bent > 1) sight.now.easy = true; if (run.same % 2 === 0) { run.seen = true; sight.begin(i, G.beat.sight[1] - run.from); } // lost twice in one place, he looks again, and the bend can be steered
   }
-  const nameOf = words => words === day() ? "Today's ride" : /-/.test(words) ? "The ride of " + words : "This ride";
+  const nameOf = words => words === day() ? "Today's ride" : /-/.test(words) ? "The ride of " + words.replace(/\.2$/, "") : "This ride";
   const kept = () => save.alive.filter(Boolean).length, KEPT = ["You came through alone.", "One of your three came through.", "Two of your three came through.", "All three came through."];
   const cells = (...c) => c.map(textContent => el("td", { textContent }));
   const yours = (past, words, row) => past.best.length ? el("table", { className: "times" }, el("caption", { textContent: words === day() ? "Your times today" : "Your times on this ride" }), ...past.best.map((b, i) => el("tr", { className: b === row ? "you" : "" }, ...cells(i + 1, b.name || "You", clock(b.secs), b.kept + " of 3", "try " + b.tries)))) : "";
-  const everybody = b => el("table", { className: "times" }, el("caption", { textContent: b.total > 1 ? `Today, ${b.total} riders` : b.total ? "Today, one rider so far" : "Nobody has ridden today yet" }), ...[...b.top, ...(b.you?.secs ? [b.you] : [])].map(q => el("tr", { className: q.you ? "you" : "" }, ...cells(q.place, q.name, clock(q.secs), q.kept + " of 3", "try " + q.tries))));
+  const everybody = b => el("table", { className: "times" }, el("caption", { textContent: b.total > 1 ? `Today, ${b.total} riders` : b.total ? "Today, one rider so far" : "Nobody has ridden today. Be the first." }), ...[...b.top, ...(b.you?.secs ? [b.you] : [])].map(q => el("tr", { className: q.you ? "you" : "" }, ...cells(q.place, q.name, clock(q.secs), q.kept + " of 3", "try " + q.tries))));
   const linkTo = (words, secs, by) => { const u = new URL(location.origin + location.pathname); u.searchParams.set("race", words); if (secs) u.searchParams.set("beat", Math.round(secs * 10)); if (by) u.searchParams.set("by", by); return u.href; };
   function ending() {
     if (G.state !== "ride" || !run) return; G.state = "title"; line(); hud(); ride.auto = true; input.steer = 0; ride.input.steer = 0; ride.input.drift = false; const r = run, n = kept(), today = r.words === day();
-    const secs = +(r.t + r.cost).toFixed(1), was = r.past.best[0]?.secs; r.past.tries++; const row = { name: store.get("-name") || "", secs, kept: n, tries: r.past.tries, falls: r.falls, looks: r.looks, splits: r.splits, at: Date.now() };
+    const secs = +(r.t + r.cost).toFixed(1), was = r.past.best[0]?.secs; r.past.tries++; const row = { name: store.get("-name") || "", secs, kept: n, tries: r.past.tries, falls: r.falls, looks: r.looks, splits: r.splits, at: Date.now() }, eaten = sight.spice;
     r.past.best.push(row); r.past.best.sort((a, b) => a.secs - b.secs); r.past.best.length = Math.min(5, r.past.best.length); putTimes(r.words, r.past);
-    const m = r.marks, got = secs <= m.gold ? "Gold." : secs <= m.silver ? `Silver. Gold is ${clock(m.gold)}.` : secs <= m.bronze ? `Bronze. Silver is ${clock(m.silver)}.` : `Bronze is ${clock(m.bronze)}.`;
-    arrived({ secs: Math.round(secs), medal: secs <= m.gold ? "gold" : secs <= m.silver ? "silver" : secs <= m.bronze ? "bronze" : "none", runs: G.runs, looks: r.looks, tries: row.tries, best: was === undefined || secs < was }); leaving();
+    const m = r.marks, off = x => (secs - x).toFixed(1), got = secs <= m.gold ? "Gold." : secs <= m.silver ? `Silver, ${off(m.gold)} s from gold.` : secs <= m.bronze ? `Bronze, ${off(m.silver)} s from silver.` : `${off(m.bronze)} s from bronze.`;
+    arrived({ secs: Math.round(secs), medal: secs <= m.gold ? "gold" : secs <= m.silver ? "silver" : secs <= m.bronze ? "bronze" : "none", runs: G.runs, spice: eaten.got, looks: r.looks, tries: row.tries, best: was === undefined || secs < was }); leaving();
     const falls = r.falls === 0 ? "No falls." : r.falls === 1 ? "One fall." : r.falls + " falls.", looks = r.looks > 1 ? ` You looked ${r.looks === 2 ? "twice" : r.looks + " times"}.` : "";
-    const other = race?.words === r.words && race.secs ? el("p", { className: "goal", textContent: secs < race.secs ? `You beat ${race.by} by ${(race.secs - secs).toFixed(1)} s.` : `${race.by} is ahead by ${(secs - race.secs).toFixed(1)} s.` }) : "";
+    const other = race?.words === r.words && race.secs ? el("p", { className: "goal", textContent: secs < race.secs ? `You beat ${race.by} by ${(race.secs - secs).toFixed(1)} s.` : `${race.by} still leads by ${(secs - race.secs).toFixed(1)} s.` }) : "";
     const table = el("div"), draw = () => table.replaceChildren(yours(r.past, r.words, row)), where = el("p", { className: "goal" }); draw(); where.hidden = true;
-    const send = async () => { const b = today && row.name && store.get("-shown") ? await sendTime({ ride: r.words, name: row.name, secs, kept: n, tries: row.tries, falls: r.falls, splits: r.splits }) : null; if (b?.you) count("joined the board", { place: b.you.place }); if (!b || !table.isConnected) return; where.textContent = `${b.you.place === 1 ? "The best time today" : `Number ${b.you.place} today`}, of ${b.total}.`; where.hidden = b.total < 2; table.replaceChildren(everybody(b)); };
+    const send = async () => { const b = today && row.name && store.get("-shown") ? await sendTime({ ride: r.words, name: row.name, secs, kept: n, tries: row.tries, falls: r.falls, splits: r.splits }) : null; if (b?.you) count("joined the board", { place: b.you.place }); if (!b || !table.isConnected) return; where.textContent = b.you.place === 1 ? `Fastest of ${b.total} riders today.` : `Number ${b.you.place} of ${b.total} riders today.`; where.hidden = b.total < 2; table.replaceChildren(everybody(b)); };
     let told = false; // a name goes on the board only once they have read, beside the box, that everybody will see it
     const box = el("input", { type: "text", id: "name", autocomplete: "off", spellcheck: false, maxLength: 16, value: row.name }), form = el("form", { onsubmit: e => { e.preventDefault(); const x = box.value.trim().slice(0, 16); if (!x) return; for (const b of r.past.best) b.name ||= x; store.set("-name", x); if (told) { store.set("-shown", true); row.name = x; } putTimes(r.words, r.past); draw(); form.hidden = true; again.focus(); send(); } }, el("label", { htmlFor: "name", textContent: "Your name" }), box, el("button", { type: "submit", className: "btn", textContent: "Save" })); form.hidden = !!row.name;
-    if (today && !store.get("-shown")) readBoard(r.words).then(b => { if (b && form.isConnected && !told) { told = true; form.hidden = false; form.append(el("p", { className: "quiet", textContent: "It goes on today's board, for everybody to see." })); } });
+    if (today && !store.get("-shown")) readBoard(r.words).then(b => { if (b && form.isConnected && !told) { told = true; form.hidden = false; form.append(el("p", { className: "quiet", textContent: "It goes on today's board, where everybody can see it." })); } });
     const again = button("Ride it again", () => setOff(r.words), "main"); again.dataset.focus = "";
-    const link = button("Challenge a friend", async () => { count("friend challenged", { ride: r.words === day() ? "today" : race?.words === r.words ? "friend" : "new" }); const url = linkTo(r.words, secs, row.name), text = `I rode this in ${clock(secs)}. Beat me.`; try { if (navigator.share && touch()) await navigator.share({ title: UI.title, text, url }); else { await navigator.clipboard.writeText(url); link.textContent = "Link copied"; } } catch (e) { if (e?.name === "AbortError") return; const i = el("input", { type: "text", readOnly: true, value: url }); i.setAttribute("aria-label", "The link"); link.replaceWith(i); i.focus(); i.select(); } });
-    panel("extras result", el("h2", { textContent: clock(secs) }), el("p", { textContent: `${was !== undefined && secs < was ? "Your best yet. " : ""}${got}` }), other, where, el("p", { className: "goal", textContent: `${KEPT[n]} ${falls}${looks}` }), el("div", { className: "row" }, again, button("A new ride", () => setOff(dealt())), link, button("Stop here", () => title())), form, table); send();
+    const link = button("Challenge a friend", async () => { count("friend challenged", { ride: r.words === day() ? "today" : race?.words === r.words ? "friend" : "new" }); const url = linkTo(r.words, secs, row.name), text = `I rode a giant worm across the desert in ${clock(secs)}. Beat me.`; try { if (navigator.share && touch()) await navigator.share({ title: UI.title, text, url }); else { await navigator.clipboard.writeText(url); link.textContent = "Link copied"; } } catch (e) { if (e?.name === "AbortError") return; const i = el("input", { type: "text", readOnly: true, value: url }); i.setAttribute("aria-label", "The link"); link.replaceWith(i); i.focus(); i.select(); } });
+    panel("extras result", el("h2", { textContent: clock(secs) }), el("p", { textContent: `${was !== undefined && secs < was ? "Your best yet. " : ""}${got}` }), other, where, el("p", { className: "goal", textContent: `${KEPT[n]} ${falls}${looks}${eaten.of ? ` Spice: ${Math.min(eaten.got, eaten.of)} of ${eaten.of}.` : ""}` }), el("div", { className: "row" }, again, button("A new ride", () => setOff(dealt())), link, button(UI.back, () => title())), form, table); send();
   }
   // the page the title opens: today's ride and its board, or a ride nobody has had
   function timed() {
     const past = timesOf(day()), table = el("div", {}, yours(past, day())), go = button("Today's ride", () => setOff(), "main"); go.dataset.focus = "";
-    panel("extras result", el("h2", { className: "small", textContent: "Timed rides" }), el("p", { textContent: "Today's ride is the same for everybody. A new ride has never been ridden." }), el("div", { className: "row" }, go, button("A new ride", () => setOff(dealt())), button(UI.back, () => title())), table);
+    panel("extras result", el("h2", { className: "small", textContent: "Timed rides" }), el("p", { textContent: "Today's ride is the same for everybody until midnight. A new ride is dealt just for you." }), el("div", { className: "row" }, go, button("A new ride", () => setOff(dealt())), button(UI.back, () => title())), table);
     readBoard(day()).then(b => { if (b && table.isConnected && (b.total || !past.best.length)) table.prepend(everybody(b)); });
   }
 
@@ -216,7 +216,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     const has = save.ride > 0 || save.cp > 0 || save.walking; let sure = false;
     const again = button(has ? UI.again : UI.play, () => { if (has && !sure) { sure = true; again.textContent = UI.sure; return; } wake(); Object.assign(save, { ride: 0, cp: 0, cuts: [], alive: [true, true, true], walking: true, eye: "", played: 0 }); keep(); sing(0); }, has ? "" : "main");
     const snd = button(save.sound ? UI.soundOn : UI.soundOff, () => { setSound(!save.sound); snd.textContent = save.sound ? UI.soundOn : UI.soundOff; });
-    const top = open() && timesOf(day()).best[0], today = race && !race.done ? el("p", { className: "goal", textContent: race.secs ? `${race.by} rode this one in ${clock(race.secs)}.` : `${race.by} sent you a ride.` }) : top ? el("p", { className: "goal", textContent: `Your best today: ${clock(top.secs)}` }) : "";
+    const top = open() && timesOf(day()).best[0], today = race && !race.done ? el("p", { className: "goal", textContent: race.secs ? `${race.by} rode this in ${clock(race.secs)}. Your turn.` : `${race.by} sent you a ride.` }) : top ? el("p", { className: "goal", textContent: `Your best today: ${clock(top.secs)}` }) : "";
     const dare = race && !race.done ? button(race.secs ? "Beat it" : "Ride it", () => { race.done = true; setOff(race.words); }, "main") : ""; if (dare) again.classList.remove("main");
     panel("title", el("h1", {}, UI.title, " ", el("span", { lang: "ar", dir: "rtl", textContent: UI.titleAr })), el("p", { className: "under", textContent: UI.under }), el("p", { textContent: UI.premise }),
       el("div", { className: "row" }, dare, has ? button(UI.cont, () => { wake(); sing(save.ride); }, dare ? "" : "main") : again, open() ? button("Timed rides", timed) : "", has ? again : "", snd, button(UI.extras, openExtras)), today, canFill && el("p", { className: "tip", textContent: UI.full }), cloth({ done: save.done ? 6 : n, known: save.done }));
@@ -360,7 +360,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   const done = () => { line(); G.beat = null; G.i++; G.wait = 0; if (RIDES[G.n].beats[G.i]?.cp) mark(); }; // what is done stays done
   function lose(why) {
     if (G.state !== "ride" || G.lost) return;
-    G.falls++; count("fell", { ride: rideOf(), part: partOf(), why }); if (run) { run.falls++; if (why === "wide" || why === "crash") run.bent++; } G.lost = why; G.lostT = 0; line(LOSS[why]);
+    G.falls++; count("fell", { ride: rideOf(), part: partOf(), why }); if (run) { run.falls++; if (sight.now && sight.near()) run.fellIn = sight.now.cur; if (why === "wide" || why === "crash") run.bent++; } G.lost = why; G.lostT = 0; line(LOSS[why]);
   }
   const bearing = (x, z) => wrap(Math.atan2(x - ride.X[0], z - ride.Z[0]) - ride.head); // positive is to the left
 
@@ -381,7 +381,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
     else if (!G.beat) {
       const b = data.beats[G.i];
       if (!b) return G.n === 5 ? undefined : G.n === DAY ? ending() : onward();
-      G.wait += dt; if (G.wait >= (G.retry ? Math.min(2.5, b.after || 0) : b.after || 0)) begin(b);
+      G.wait += dt; if (G.wait >= (G.retry ? Math.min(2.5, b.after || 0) : b.after || 0) && (!b.sight || G.lost || sight.near())) begin(b);
     }
     const b = G.beat, f = G.f;
     if (b) {
@@ -403,9 +403,10 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
         const s = sight.now, far = s.list.length, told = run.new; if (s.phase === "ride" && run.saw < G.i) { run.saw = G.i; if (run.mode === "story") G.saw = G.i; } // what has been seen once can be skipped
         if (s.phase === "run" && told.has(s.does)) { text = LINES["sees_" + s.does]; meet(s.does); } else if (s.phase === "hand" || s.phase === "run") text = say(run.seen ? "again" : "sees"); else if (s.phase !== "ride") text = "";
         else if ((run.mode === "story" || run.first) && G.i === 0 && s.cur === 0 && s.t < 4.5) text = say("now"); else if (ride.surges && told.has("surge") && !s.way && s.cur && ride.breath >= 1) text = say("run"); else if (run.bent || told.has("bend")) text = guide(I);
-        const w = sight.ridden(dt); if (w === "left") lose("left");
+        const at = s.cur, w = sight.ridden(dt); if (w === "left") lose("left");
         else if (w === "raid") { const n = run.mode === "story" ? 2 : 3; G.raidersLeft += n; ride.spawnRaiders(n); hit("sign"); G.note = say("aboard"); G.noteT = run.mode === "story" ? 5 : 2.4; }
-        else if (w) { hit("drum", { side: 0 }); drum(0); split(); if (s.was === "long") meet("bend"); if (s.cur === far && run.from + far === run.list.length) run.closing = true; else if (s.cur >= b.sight[1] - run.from) done(); }
+        else if (w) { hit("drum", { side: 0 }); drum(0); split(); if (s.was === "long") meet("bend");
+          if (ride.surges && s.was === quickest(s.list[at]) && run.fellIn !== at) { ride.feed(0.35); if (run.new.has("rightway") && !run.new.has("surge") && G.noteT <= 0) { run.new.delete("rightway"); meet("rightway"); G.note = say("rightway"); G.noteT = 2.4; } } run.fellIn = -1; if (s.cur === far && run.from + far === run.list.length) run.closing = true; else if (s.cur >= b.sight[1] - run.from) done(); }
         if (run.closing && G.raidersLeft <= 0 && !G.lost && G.beat === b) { run.over = true; done(); } // the ride is not over while there are raiders on the tail
       }
       else if (u === "dodge") { if (b.limit && f.t > b.limit) done(); }
@@ -422,6 +423,11 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
         else if (ship) { const d = Math.hypot(ship.position.x - ride.X[0], ship.position.z - ride.Z[0]), a = bearing(ship.position.x, ship.position.z); if (d > 190 && Math.abs(a) > 1.2) text = say("turnback", sideName(-a)); else if (b.n === 4 && !text) text = say("cut3"); }
       }
     }
+    if (run && ride.surges && !busy && !G.lost && sight.now) { // spice, wherever there is some
+      const n = sight.taste(); if (n) { G.chain = G.T - (G.ate || -9) < 4 ? Math.min(7, (G.chain || 0) + 1) : 0; G.ate = G.T; ride.feed(0.32 * n, sight.now.way ? 0.6 : 0.9); ride.emit("spice", { n: G.chain }); document.body.dataset.ate = G.chain % 2 ? "a" : "b"; if (sight.row()) { ride.feed(1); G.note = say("all"); G.noteT = 1.8; } if (run.new.has("spice")) { run.new.delete("spice"); meet("spice"); run.tell = "ate"; } }
+      else if (run.new.has("spice") && sight.ahead() < 130 && (!text || text === say("run"))) text = say("spice");
+      if (run.tell && !run.new.has("surge") && !text && !I.drift && G.noteT <= 0) { G.note = say(run.tell); G.noteT = 2.6; run.tell = ""; }
+    }
     // things that outrank the lesson
     if (ride.rival?.charge > 0 || G.chargeT > 0) { text = say("charge", sideName(G.chargeSide)); G.chargeT -= dt; }
     if (G.noteT > 0) text = G.note;
@@ -433,7 +439,7 @@ export function createGame({ scene, world, worm, ride, cam, stage, calm, params 
   // round the tight bend: which way, then shout, then drift, each said when it is time to do it
   let cue = "";
   function guide(I) {
-    const q = sight.guide; if (!q) return ""; const side = sideName(q.side), held = ride.hook > 0 || ride.hookIn > 0, u = q.u;
+    const q = sight.guide; if (!q) return ""; const side = sideName(q.side), held = ride.hook > 1 || ride.hookIn > 0, u = q.u; // about to let go is as good as not holding
     if (u > q.bend[1] + 4 || (u > q.bend[1] - 46 && !I.drift && q.drifted)) return I.drift ? say("letgo") : ""; if (u < q.bend[0] - 28) { if (I.drift) return say("wait"); if (!held) { cue = "shout"; return say("brace"); } return say("rock", side); }
     cue = "drift"; if (I.drift && ride.dir !== q.side) { cue = "steer"; return say("other_way", side); } return I.drift ? (u > q.bend[1] - 16 ? say("letgo") : say("round")) : say("bend", side);
   }

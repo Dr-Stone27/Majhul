@@ -4,7 +4,8 @@
 // `s` is metres along a stretch, `x` metres to the right of its middle, `u` metres along a way.
 const ease = k => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
 export const LEAD = 175, GAP = 120, ROOM = 17, LEN = 272; // to the first stretch, open sand between two, half a way's width, how far one goes
-export const PERIOD = LEN + GAP, startOf = i => LEAD + i * PERIOD;
+// where each stretch begins. The open sand before one is GAP long unless it says otherwise
+export const startsOf = list => { const out = []; list.forEach((t, i) => out.push(i ? out[i - 1] + LEN + (t.gap || GAP) : LEAD)); return out; };
 const hash = t => { let h = 2166136261; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 export function dice(text) { let a = hash(text); return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -72,7 +73,35 @@ export function story(words) {
   return Object.assign(out, { looks: LOOKS });
 }
 // a timed ride: the same words give everybody the same one
-export function plan(words) {
+// Rides dealt before 27 December 2026 keep the shape they had, so a time somebody has set, or sent to a friend, still means what it did
+const EARLIER = /^(\d{4}-\d\d-\d\d|[a-z0-9]{5})$/;
+export const plan = words => EARLIER.test(words) ? shorter(words) : longer(words);
+function longer(words) {
+  const { roll, pick, mix } = tools("long" + words), of = (lo, hi) => lo + roll() * (hi - lo), looks = pick([[[0, 1], [1, 3], [3, 5], [5, 7]], [[0, 2], [2, 4], [4, 7]], [[0, 1], [1, 4], [4, 5], [5, 7]], [[0, 2], [2, 3], [3, 5], [5, 7]], [[0, 2], [2, 5], [5, 7]]]); // never more than three to remember
+  const lands = mix([...LANDS]), bag = ["turn", "toll", "weave", pick(["squeeze", "fought"]), pick(["turn", "rain", "chased"]), pick(["straight", "fought", "squeeze", "chased"]), pick(["rain", "roll", "turn"])];
+  do mix(bag); while (bag[0] === "weave" || bag.some((k, i) => i && k === bag[i - 1]));
+  const runs = mix(looks.slice(1).map(([a]) => a)).slice(0, 2), shapes = mix(["wave", "line", "close"]); // two long runs over open sand, each just before he looks again, so there is nothing to keep in mind on them
+  const out = []; bag.forEach((kind, i) => {
+    let side = roll() < 0.5 ? -1 : 1; if (i > 1 && out[i - 1].side === side && out[i - 2].side === side) side = -side;
+    const at = looks.findIndex(([a, b]) => i >= a && i < b), land = lands[at % 3]; if (kind === "toll" && land === "wreck") kind = out[i - 1]?.kind === "roll" || bag[i + 1] === "roll" ? "rain" : "roll"; const s = KINDS[kind].short;
+    const t = stretch(kind, land, side, roll() < 0.5 ? 1 : -1, ["half", "weave", "roll"].includes(s) || roll() < 0.55 ? "short" : "long", Math.floor(roll() * 900), words + "/" + i), run = runs.indexOf(i);
+    out.push(Object.assign(t, run >= 0 ? openRun(shapes[run], of, roll) : { gap: Math.round(of(120, 146)), lone: [], spice: pair(i ? null : LEAD, of, roll) })); if (run < 0 && i) t.spice.forEach(p => p.s -= t.gap);
+    // on both ways, whatever waits there, so spice never tells you which one to take: round the inside of the bend, and past the middle of the narrow way
+    const { BEND: [a, b], WAYS } = t.g, q = roll() < 0.5 ? -1 : 1, n = WAYS.short.length; t.spice.push(...[[a + 14, -4], [(a + b) / 2 + 4, -7], [b - 2, -4]].map(([u, lat]) => ({ way: "long", u: Math.round(u), lat })), ...[n - 66, n - 38].map(u => ({ way: "short", u, lat: q * 9 })));
+  });
+  return Object.assign(out, { looks, mood: pick(["dawn", "morning", "noon", "gold", "dusk"]), at: [Math.round(roll() * 6000 - 3000), Math.round(roll() * 6000 - 3000)] });
+}
+// a little of it on the ordinary stretches of open sand, off to one side
+function pair(lead, of, roll) { const q = roll() < 0.5 ? -1 : 1, x = q * of(5, 11); return lead ? [{ s: -124, x: x * 0.6 }, { s: -98, x }, { s: -72, x: x * 0.8 }] : [{ s: 30, x: x * 0.8 }, { s: 54, x }]; }
+// a long run over open sand: spice along a line worth riding, and lone rocks that make it one. `s` is metres before the stretch it leads to
+function openRun(shape, of, roll) {
+  const gap = Math.round(of(370, 430)), from = -gap + 82, len = gap - 82 - 112, /* room to straighten up after the last wall */ q = roll() < 0.5 ? -1 : 1, at = k => Math.round(from + len * k), lone = [], spice = [], put = (k, x, r) => lone.push({ s: at(k), x, r, h: Math.round(of(17, 34)), seed: Math.floor(roll() * 64) });
+  if (shape === "wave") { const A = of(17, 21); for (const k of [0.1, 0.26, 0.42, 0.6, 0.76, 0.92]) spice.push({ s: at(k), x: q * A * Math.sin(6.2832 * k) }); put(0.26, -q * of(4, 8), of(7, 9)); put(0.76, q * of(4, 8), of(7, 9)); } // round one rock and then the other way round the next: a drift each
+  else if (shape === "line") { const x = q * of(4, 13); for (const k of [0.08, 0.28, 0.48, 0.68, 0.88]) spice.push({ s: at(k), x }); [0.2, 0.5, 0.8].forEach((k, i) => put(k, x + (i % 2 ? -q : q) * of(25, 30), of(7, 11))); } // dead straight between rocks: line it up, then shout
+  else { [0.16, 0.7].forEach((k, i) => { const e = i % 2 ? -q : q, r = of(7, 9), x = -e * of(9, 13); put(k, x, r); spice.push({ s: at(k) - 14, x: x + e * (r * 0.86 + 14.5) }, { s: at(k) + 16, x: x + e * (r * 0.86 + 13) }); }); spice.push({ s: at(0.43), x: 0 }); } // close by one rock, and then by the other side of the next
+  return { gap, run: shape, lone, spice };
+}
+function shorter(words) {
   const { roll, pick, mix } = tools(words), looks = pick([[[0, 1], [1, 3], [3, 6]], [[0, 2], [2, 4], [4, 6]], [[0, 1], [1, 4], [4, 6]], [[0, 2], [2, 5], [5, 6]]]); // never more than three to remember
   // always two or three where the long way is shut and one to three where the short way is no use, so no habit gets you through
   const lands = mix([...LANDS]), bag = ["turn", "toll", pick(["squeeze", "fought"]), "weave", pick(["turn", "rain", "chased"]), pick(["straight", "fought", "squeeze", "chased"])];
@@ -87,7 +116,7 @@ export function plan(words) {
 // the quickest way through a stretch, for somebody who knows it all
 export const quickest = t => t.short === "closed" || t.short === "toll" ? "long" : "short";
 // how far the quickest ways are, from setting off to the last wall
-export const far = list => LEAD + list.reduce((n, t) => n + t.g.WAYS[quickest(t)].length, 0) + GAP * (list.length - 1);
+export const far = list => LEAD + list.reduce((n, t, i) => n + t.g.WAYS[quickest(t)].length + (i ? t.gap || GAP : 0), 0);
 
 // ---------- what stands there ----------
 export const rocks = t => t.g.PLAN.map((p, i) => ({ s: p.s, x: p.x, r: p.r, h: p.lo + ((t.seed * 7 + i * 29) % 34) * (p.r > 12 ? 1 : 0.5), seed: (t.seed + i) % 64 }));

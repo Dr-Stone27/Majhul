@@ -316,6 +316,9 @@ export class Sound {
       case "surge": // it gathers itself and runs: hide and sand, low, then the wind of it
         this._groan(t + 0.12, 0.9, 1.9, rnd(-0.2, 0.2)); this._play("sub", { when: t + 0.1, gain: 0.3, dur: 2.2, fout: 0.9, rate: 1.12 }); this._play("pour", { when: t + 0.15, at: 11.3, dur: 2.6, gain: 2.2, fin: 0.12, fout: 1.3, hp: 150 });
         this._breath({ when: t + 0.1, gain: 0.42, a: 0.5, d: 1.9, f: 500, f2: 2400, q: 0.7, send: 0.25 }); this._drum(t + 0.3, 0.6); this._drum(t + 0.48, 0.8); break;
+      case "spice": { // the mouth goes through it: sand, and a small bright note that climbs while you keep to the line
+        const f = 392 * [1, 1.125, 1.333, 1.5, 1.778, 2, 2.25, 2.667][data.n || 0]; this._play("pour", { at: 11.3, dur: 0.7, gain: 0.9, fin: 0.02, fout: 0.5, hp: 300 });
+        this._tone({ gain: 0.1, a: 0.012, d: 0.7, f, send: 0.6 }); this._tone({ type: "triangle", gain: 0.035, when: t + 0.03, a: 0.01, d: 1.1, f: f * 2.005, send: 0.8 }); break; }
       case "ready": this._groan(t + 0.5, 0.35, 0.9, rnd(-0.3, 0.3)); break; // a good drift, and it is ready to run again
       case "leap": { // off the crest and down onto its back, all from recordings: a push, cloth in the air, both feet on hide, the hooks biting
         const down = t + 0.86;
