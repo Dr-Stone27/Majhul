@@ -161,8 +161,9 @@ export function createSight({ scene, world, ride, second, bodyOf, rock, stone, t
     if (way === "long" && g.u > BEND[0] - 40 && g.u < BEND[1] + 14) { // the bend: a drift lies along it, plain steering is too wide
       const p = place(i, "long", g.u + 36, g.u < BEND[1] - 30 ? -8 : -2); ride.lane = Object.assign(S.lane ||= {}, { x: p.x, z: p.z, side: -t.side, out: g.u > BEND[1] - 18 }); if (g.u > BEND[0] - 6 && g.u < BEND[1] - 6) { ride.nimble = 0; if (S.easy && !drifting && ask < 0) turn(on(i, way, g.u + 12).h - clamp(g.lat / 26, -0.4, 0.4), 4, 1.5); return; } if (drifting) return; // twice too wide in the story, and steering is enough
     }
-    if (drifting) return; const ahead = on(i, way, g.u + 26), wide = way === "short" ? 11 : 8; let want = Math.atan2(ahead.x - on(i, way, g.u).x, ahead.s - on(i, way, g.u).s); const over = Math.abs(g.lat) - wide;
-    if (over > 0) turn(want - Math.sign(g.lat) * Math.min(0.5, over / 14), 3, 1.1); else if (!ask) turn(want - (way === "long" ? g.lat / 60 : 0), 2.4, 0.9); else turn(want + ask * 0.3 * (0.25 + 0.75 * slack), 3.4 * (0.4 + 0.6 * slack), 1.3); // pressed to one side it goes across to that side, however the way itself is turning
+    if (drifting) return; const ahead = on(i, way, g.u + 26), wide = way === "short" ? 9.5 : 8; let want = Math.atan2(ahead.x - on(i, way, g.u).x, ahead.s - on(i, way, g.u).s);
+    const soon = way === "short" ? g.lat + Math.sin(wrap(out - on(i, way, g.u).h)) * ride.speed * 0.4 : g.lat, over = Math.abs(soon) - wide; // on the narrow way it looks a moment ahead: with the stick held right over it settles beside the rock, not in it
+    if (over > 0) turn(want - Math.sign(soon) * Math.min(0.5, over / 14), 3, 1.1); else if (!ask) turn(want - (way === "long" ? g.lat / 60 : 0), 2.4, 0.9); else turn(want + ask * 0.3 * (0.25 + 0.75 * slack), 3.4 * (0.4 + 0.6 * slack), 1.3); // pressed to one side it goes across to that side, however the way itself is turning
   }
   // Past the last wall the desert is open again, and swinging wide there is no fall.
   // What the ride comes to. Says "fell", "left", "passed" (one more stretch) or "done"

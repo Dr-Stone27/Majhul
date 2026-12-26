@@ -149,3 +149,8 @@ export const LOSS = {
   reached: "Raiders reached the prophet. Drift sooner.", crash: "You hit the rock. Drift with the bend.", wide: "Steering alone is too wide here. Drift round the bend.", struck: "The other worm struck you. Drift away sooner.",
   storm: "You lost the drum. Steer toward its side."
 };
+export const PRIVACY = {
+  count: ["The game counts rides: where they start, where they end, how long they take and how smoothly they run. That shows what to fix next.", "The count notes your country and whether you play on a phone. Your device gets a random number, so a second visit isn't taken for a new player. The count never includes your name or anything you type."],
+  said: "Your browser asks sites not to track you, so this is off.",
+  board: "A name you put on today's board can be seen by everybody who plays. It comes off after about eight days."
+};

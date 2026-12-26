@@ -11,6 +11,7 @@ import { UI } from "./words.js";
 import { $, touch, hands as follow, edges } from "./ui.js";
 import { level, choose, note } from "./level.js";
 import { Pace, marks, budget, opening, split } from "./pace.js";
+import { tick } from "./count.js";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, v = (x, y, z) => new THREE.Vector3(x, y, z);
 let renderer; choose();
@@ -248,7 +249,7 @@ renderer.setAnimationLoop(n => {
   if (pace.tick > 16 && beats.push(n - before) >= 40) { const t = beats.sort((a, b) => a - b)[10], hz = [90, 120, 144].find(h => Math.abs(t * h / 1000 - 1) < 0.06); if (hz) pace.tick = 1000 / hz; beats.length = 0; } before = n;
   if (manual || gap && n - last < gap - 3) return; // not time for the next one yet
   const ms = n - last; last = n;
-  if (game.inPlay && !game.paused) { if (!began) { began = true; pace.start(); } pace.frame(ms); }
+  if (game.inPlay && !game.paused) { if (!began) { began = true; pace.start(); } pace.frame(ms); tick(ms); }
   tell?.(ms); const a = performance.now(); frame(Math.min(0.05, Math.max(0, ms / 1000))); work += performance.now() - a;
 });
 // ?speed writes the real numbers in the corner, for a picture of the screen

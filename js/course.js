@@ -54,8 +54,12 @@ function rocksOf(g) {
 // ---------- what the two ways of a stretch can be. At least one always lets everybody through ----------
 const KINDS = { turn: { long: "open", short: "closed" }, straight: { long: "closed", short: "clear" }, chased: { long: "open", short: "raiders" }, fought: { long: "closed", short: "raiders" }, rain: { long: "open", short: "half" }, squeeze: { long: "closed", short: "half" },
   toll: { long: "open", short: "toll" }, roll: { long: "open", short: "roll" }, weave: { long: "closed", short: "weave" } };
+// where two things come down, one of the safe sides is beside the block. The ground is dealt again until a worm pressed right up to that side goes by without touching
+const NEED = 11.5;
+export function room(g, at) { let best = 15; for (let u = at - 26; u <= at + 32; u += 2) { const p = on(g, "short", u); for (let lat = 4; lat < best; lat += 0.25) { const s = p.s - Math.sin(p.h) * lat, x = p.x + Math.cos(p.h) * lat; if (g.PLAN.some(r => Math.hypot(s - r.s, x - r.x) < r.r * 0.86 + 6)) { best = lat; break; } } } return best; }
+function roomy(form, half) { let g = null, most = 0; for (let k = 0; k < 24 && most < NEED; k++) { const a = ground(k ? form + "~" + k : form), r = room(a, a.WEAVE[half > 0 ? 1 : 0]); if (r > most) { most = r; g = a; } } return g; }
 export const LANDS = ["rocks", "town", "wreck"]; // sandstone; a dead town half under the sand; an old ship lying in sand that moves
-const stretch = (kind, land, side, half, show, seed, form) => ({ kind, land, side, half, show, seed, long: KINDS[kind].long, short: KINDS[kind].short, g: ground(form) }); // half: which side of the short way trouble comes to first, +1 for the block's side
+const stretch = (kind, land, side, half, show, seed, form) => ({ kind, land, side, half, show, seed, long: KINDS[kind].long, short: KINDS[kind].short, g: kind === "weave" ? roomy(form, half) : ground(form) }); // half: which side of the short way trouble comes to first, +1 for the block's side
 const tools = words => { const roll = dice(words); return { roll, pick: a => a[Math.floor(roll() * a.length)], mix: a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(roll() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; } }; };
 export const LOOKS = [[0, 1], [1, 3], [3, 5]]; // the story's stretches in each vision
 // the ride in the story, dealt afresh for everybody who plays it: an easy one first, then the rest, and always the way with something on it

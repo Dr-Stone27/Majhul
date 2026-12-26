@@ -1,5 +1,6 @@
 // Everything on the page that isn't the desert. No game rules live here.
-import { CAST, SOUNDS, PHOTOS, SOURCES, UI } from "./words.js";
+import { CAST, SOUNDS, PHOTOS, SOURCES, UI, PRIVACY } from "./words.js";
+import { counting, setCounting, said } from "./count.js";
 import { weave } from "./cloth.js";
 const ns = "http://www.w3.org/2000/svg";
 
@@ -123,11 +124,14 @@ export function extras({ view, back }) {
     ...PHOTOS.map(p => el("figure", {}, el("img", { src: p.img, alt: p.took, loading: "lazy" }), el("figcaption", {}, p.took, el("small", {}, link(p.page, p.who), `, ${p.lic}`)))),
     el("p", { className: "quiet", textContent: SOURCES.tech }));
 
-  const names = ["People", "Sounds", "Sources"], pages = [el("div", {}, who, about), sounds, sources], list = el("div", {});
+  const snd = el("button", { type: "button", className: "btn", disabled: said, onclick: () => { setCounting(!counting()); turn(); } }), turn = () => { snd.textContent = counting() ? "Count my rides: on" : "Count my rides: off"; }; turn();
+  const privacy = el("div", {}, ...PRIVACY.count.map(t => el("p", { textContent: t })), snd, said ? el("p", { className: "quiet", textContent: PRIVACY.said }) : "", el("h2", { textContent: "Today's board" }), el("p", { textContent: PRIVACY.board }));
+
+  const names = ["People", "Sounds", "Sources", "Privacy"], pages = [el("div", {}, who, about), sounds, sources, privacy], list = el("div", {});
   list.setAttribute("role", "tablist"); list.setAttribute("aria-label", "Extras");
   const tabs = names.map((n, i) => { const b = el("button", { type: "button", textContent: n, id: "tab" + i }); b.setAttribute("role", "tab"); b.setAttribute("aria-controls", "page" + i); pages[i].id = "page" + i; pages[i].setAttribute("role", "tabpanel"); pages[i].setAttribute("aria-labelledby", "tab" + i); list.append(b); return b; });
   const open = (i, focus) => { tabs.forEach((b, k) => { b.setAttribute("aria-selected", k === i); b.tabIndex = k === i ? 0 : -1; pages[k].hidden = k !== i; }); hush(); view(i ? "all" : who.querySelector("[aria-pressed=true]").dataset.id); if (focus) tabs[i].focus(); };
-  tabs.forEach((b, i) => { b.onclick = () => open(i); b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); open((i + d + 3) % 3, true); } }; });
+  tabs.forEach((b, i) => { b.onclick = () => open(i); b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); open((i + d + names.length) % names.length, true); } }; });
   panel("extras", button(UI.back, back, "back"), list, ...pages);
   open(0);
 }
