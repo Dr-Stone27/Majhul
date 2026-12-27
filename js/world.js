@@ -382,6 +382,7 @@ export function buildWorld(scene) {
 
   return {
     sand, sun, dustMat, churned, spray: level.spray, // how much loose sand is thrown up. air() turns it down
+    sky: { dir: SUN, disc: sky.material.uniforms.disc }, // where the sun is, and how much of it can be seen: for light.js
     rich: level.n > 3, bodies: [], // worms in the sand: { frame, length, R, slipAt(s), on }. The land swells round them.
     storm: 0, mood: air.mood, lowSun: air.lowSun, // see BUILD.md
     swell: swell.at, swellUniforms: swell.uniforms,

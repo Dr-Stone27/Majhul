@@ -12,6 +12,7 @@ import { $, touch, hands as follow, edges } from "./ui.js";
 import { level, choose, note } from "./level.js";
 import { Pace, marks, budget, opening, split } from "./pace.js";
 import { tick } from "./count.js";
+import { createLight, LIGHT } from "./light.js";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, v = (x, y, z) => new THREE.Vector3(x, y, z);
 let renderer; choose();
@@ -90,6 +91,7 @@ const stage = {
 
 const seat = new THREE.Object3D(), sunDir = v(0, 0, 0), SUNAT = [-0.12, 0.19]; let sunSet = false;
 let blind = false; // tests can run the game without drawing it
+const light = level.n > 2 ? createLight(renderer, cam, world.sky, world.sun) : null; let bright = false;
 const game = createGame({ scene, world, worm, ride, cam, stage, calm, params: new URLSearchParams(location.search) });
 
 let looking = null, seeLabel = "";
@@ -141,7 +143,7 @@ function frame(dt) {
   }
   frameOffset(dt);
   const state = game.paused ? "paused" : game.state; if (state !== document.body.dataset.state) { document.body.dataset.state = state; if (!game.inPlay && (keys.size || fingers.size)) letGo(); }
-  if (!blind) renderer.render(scene, cam);
+  if (!blind) { renderer.render(scene, cam); light?.draw(bright ? 1 : 0, dt); }
 }
 
 // ---------- how sharp, how much dust, and how often ----------
@@ -150,7 +152,7 @@ const small = Math.min(innerWidth, innerHeight) < 600; let gap = 0; // gap: the 
 let W = innerWidth, H = innerHeight, drawn = "";
 document.body.classList.toggle("plain", level.n < 3);
 const pace = new Pace(level.n, marks(W, H, devicePixelRatio), {
-  change(s) { gap = small || s.gap > 17 ? s.gap : 0; world.air(s.air); world.sun.shadow.intensity = s.shade ? 1 : 0; renderer.shadowMap.autoUpdate = s.shade; draw(); },
+  change(s) { gap = small || s.gap > 17 ? s.gap : 0; world.air(s.air); world.sun.shadow.intensity = s.shade ? 1 : 0; renderer.shadowMap.autoUpdate = s.shade; bright = pace.spare(LIGHT); draw(); },
   weak() { if (level.n > 1) note({ cap: level.n - 1 }); }, // the level below from the next visit
   learn(real) { note({ real }); }
 });
@@ -237,7 +239,7 @@ const again = () => { for (const ms of [0, 150, 500, 1200]) setTimeout(size, ms)
 // Everything the story will show is built and drawn once now, behind "Loading the desert". Left until it is needed, each new thing stops a phone for a moment in the middle of a ride.
 await game.warm(async () => {
   blind = true; frame(1 / 60); blind = false; const was = []; scene.traverse(o => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
-  await Promise.race([renderer.compileAsync(scene, cam), new Promise(r => setTimeout(r, 8000))]); renderer.render(scene, cam);
+  await Promise.race([renderer.compileAsync(scene, cam), new Promise(r => setTimeout(r, 8000))]); renderer.render(scene, cam); light?.draw(1, 1, true);
   for (const [o, a, b] of was) { o.visible = a; o.frustumCulled = b; }
 }).catch(e => console.warn("warm-up", e)); // only a head start: the game runs without it
 game.boot(); turned(); frame(1 / 60); let going = true; try { going = settle(); } catch (e) { console.warn("settle", e); drawn = ""; size(); }
@@ -258,4 +260,4 @@ let work = 0, tell = null; if (/[?&]speed/.test(location.search)) {
   tell = ms => { t += ms; k++; worst = Math.max(worst, ms); if (t < 1000) return; const s = renderer.getDrawingBufferSize(new THREE.Vector2()); const p = pace.step; box.textContent = `${(k * 1000 / t).toFixed(0)} a second (aim ${gap ? Math.round(1000 / gap) : "screen"}), longest ${worst.toFixed(0)} ms\nlevel ${level.n} of 4 (${level.why}), step ${pace.at + 1} of ${pace.steps.length}\n${s.x}x${s.y}, dust ${Math.round(p.air * 100)}%, shadows ${p.shade ? "on" : "off"}\nchip ${level.score.toFixed(3)}, scene ${level.time?.toFixed(1) ?? "?"} ms${level.soft ? `, soft ${level.soft.toFixed(1)}, ride ${pace.real.toFixed(2)}` : ""}, slow ${level.slow.toFixed(1)}, processor ${(work / k).toFixed(1)} ms\nsound ${game.sound.weak ? "light" : "full"}${game.sound.thin ? ", thinned" : ""}, lost ${Math.round(game.sound.lost * 1000)} ms\n${level.chip}`; t = k = worst = work = 0; };
 }
 // for testing: run the game forward by hand
-window.__game = { level, pace, settle, picture: () => ({ n: level.n, at: pace.at, of: pace.steps.length, ...pace.step, ratio: renderer.getPixelRatio()}), THREE, height, world, worm, ride, cam, renderer, scene, game, step(seconds = 1 / 60, live, unseen = false) { manual = true; blind = unseen; const n = Math.max(1, Math.round(seconds * 60)); for (let i = 0; i < n; i++) frame(1 / 60); blind = false; if (live) { manual = false; last = performance.now(); } } };
+window.__game = { level, pace, light, settle, picture: () => ({ n: level.n, at: pace.at, of: pace.steps.length, ...pace.step, ratio: renderer.getPixelRatio()}), THREE, height, world, worm, ride, cam, renderer, scene, game, step(seconds = 1 / 60, live, unseen = false) { manual = true; blind = unseen; const n = Math.max(1, Math.round(seconds * 60)); for (let i = 0; i < n; i++) frame(1 / 60); blind = false; if (live) { manual = false; last = performance.now(); } } };

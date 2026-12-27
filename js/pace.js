@@ -55,6 +55,8 @@ export class Pace {
   set slow(x) { this.pair = x.f ? x : { f: x, d: x }; if (x.f) { const s = this.step; this.steps = ladder(this.n, this.m, x); this.at = Math.max(0, this.steps.findIndex(q => q.sharp <= s.sharp * 1.01 && q.gap >= s.gap)); } }
   // the share of its time this step should take
   load(s) { return this.real * (this.pair.f * s.f + this.pair.d * s.d) / s.gap; }
+  // is there time left for something that isn't needed? [f, d]: what it costs, as in COST
+  spare([f, d]) { const s = this.step; return s.gap < 17 && this.load(s) + this.real * (this.pair.f * f + this.pair.d * d * this.m.size * s.sharp ** 2) / s.gap <= 0.95; }
   #most(s) { return s.gap < 17 ? 0.9 : this.n > 1 ? 0.75 : 0.85; }
   // what really happened says more than any guess
   #real(s, load) { if (this.n > 1 || !this.pair.f) return; const was = this.real; this.real = Math.min(2, Math.max(0.25, was * load / this.load(s))); if (Math.abs(this.real / was - 1) > 0.02) this.learn?.(this.real); }
